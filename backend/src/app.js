@@ -41,6 +41,9 @@ app.use(responseTimeMiddleware);
 const DEFAULT_ORIGINS = [
   'https://crm-amber-nine.vercel.app',
   'https://crm-b2g7.vercel.app',
+  // Own domain (Travel & Trade): the CRM and the Super Admin
+  'https://crm.travel-trade.co.in',
+  'https://admin.travel-trade.co.in',
   'http://localhost:5173',
   'http://localhost:5174',
   'http://127.0.0.1:5173',
