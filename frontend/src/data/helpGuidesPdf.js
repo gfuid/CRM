@@ -5,6 +5,12 @@
  */
 export const HELP_GUIDES_PDF = [
   {
+    id: 'guide-calendar', file: 'calendar-google-setup-guide.pdf', audience: 'everyone', pages: 5,
+    title: 'Calendar: connect your Google Calendar',
+    description: 'How the team calendar works, starting with Google Calendar, copying the secret address (with pictures), connecting it, adding entries, and fixes.',
+    keywords: ['calendar', 'google calendar', 'outlook', 'ical', 'ics', 'secret address', 'schedule', 'meeting', 'event', 'pdf', 'guide'],
+  },
+  {
     id: 'guide-whatsapp', file: 'whatsapp-marketing-setup-guide.pdf', audience: 'owners', pages: 8,
     title: 'WhatsApp Marketing: full setup guide',
     description: 'Meta Business account, the WhatsApp number, app, permanent token, webhook, payment, templates, broadcasts, chats and auto replies.',

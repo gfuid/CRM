@@ -1,0 +1,528 @@
+/**
+ * Team calendar.
+ *
+ * One calendar per company, built from what is already in the CRM plus two calendar-only record kinds:
+ *   - tasks (due date + deadline time), follow-ups (Follow up page), lead follow-ups (follow_up_date / time)
+ *   - cal_event  an entry someone typed straight into the calendar (meeting, visit, reminder)
+ *   - cal_feed   a person's own Google / Outlook calendar, connected with its secret iCal address.
+ *                The address is stored encrypted and never sent back; the events are cached on the record
+ *                and refreshed every 15 minutes.
+ * Both kinds live in dataStore.waRecords (owner_id = the company owner) like the other per-company records.
+ *
+ * Who sees what:
+ *   - staff  only their own items (their tasks, follow-ups, leads, entries and Google events)
+ *   - owner  everyone in the company, with a person filter
+ *   - super admin  nothing (the calendar belongs to companies)
+ */
+const crypto = require('crypto');
+const ApiResponse = require('../utils/apiResponse');
+const { dataStore, dbSync } = require('../repositories/dataStore');
+const { isSuperAdmin, isOwnerUser, TZ_OFFSET, todayISO, viewBlocked } = require('../utils/access');
+const { getTenantContext } = require('../utils/tenantScope');
+const { ownerOf } = require('../utils/usage');
+const { encryptSecret, decryptSecret } = require('../services/mailer.service');
+const { parseIcs } = require('../services/ical.service');
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const TIME = /^([01]?\d|2[0-3]):[0-5]\d$/;
+const MAX_RANGE_DAYS = 100;
+const FEED_PAST_DAYS = 60;
+const FEED_FUTURE_DAYS = 180;
+const FEED_REFRESH_MS = 15 * 60 * 1000;
+const FEED_MAX_BYTES = 5 * 1024 * 1024;
+const FINAL_STAGES = ['closed won', 'closed lost', 'won', 'lost', 'closed'];
+const ALLOWED_FEED_HOSTS = ['calendar.google.com', 'outlook.office365.com', 'outlook.live.com', 'outlook.office.com'];
+
+const offsetMin = (() => {
+  const sign = TZ_OFFSET.startsWith('-') ? -1 : 1;
+  const [h, m] = TZ_OFFSET.slice(1).split(':').map(Number);
+  return sign * (h * 60 + m);
+})();
+
+const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+const newId = (p) => `${p}_${crypto.randomBytes(10).toString('hex')}`;
+const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 864e5);
+/** UTC ms -> business-local { date, time }. */
+const localParts = (ms) => {
+  const iso = new Date(ms + offsetMin * 60000).toISOString();
+  return { date: iso.slice(0, 10), time: iso.slice(11, 16) };
+};
+/** "14:30", "2:30 PM", "10:00 am" -> "14:30" (or "" when there is no usable time). */
+const normTime = (v) => {
+  const s = String(v || '').trim();
+  if (TIME.test(s)) return s.padStart(5, '0');
+  const m = /^(\d{1,2}):(\d{2})\s*([AaPp])\.?[Mm]\.?$/.exec(s);
+  if (!m) return '';
+  let h = +m[1] % 12;
+  if (m[3].toUpperCase() === 'P') h += 12;
+  return `${String(h).padStart(2, '0')}:${m[2]}`;
+};
+const dayOf = (v) => {
+  if (!v) return '';
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? '' : localParts(v.getTime()).date;
+  const s = String(v);
+  if (DATE.test(s.slice(0, 10)) && (s.length === 10 || s[10] === 'T')) {
+    // A full timestamp with a zone is converted to the business day; a bare date stays as it is
+    if (s.length > 10 && /[zZ]|[+-]\d{2}:?\d{2}$/.test(s)) {
+      const t = Date.parse(s);
+      if (!Number.isNaN(t)) {
+        const local = localParts(t);
+        // Dates saved as midnight UTC (date pickers) keep their own day
+        return /T00:00:00(\.000)?Z$/.test(s) ? s.slice(0, 10) : local.date;
+      }
+    }
+    return s.slice(0, 10);
+  }
+  return '';
+};
+
+/* ------------------------------------------------------------------ */
+/* Records                                                             */
+/* ------------------------------------------------------------------ */
+
+const all = () => dataStore.waRecords || (dataStore.waRecords = []);
+const save = (rec) => {
+  const list = all();
+  const i = list.findIndex((r) => r.id === rec.id);
+  if (i >= 0) list[i] = rec; else list.push(rec);
+  dbSync.saveWaRecord(rec);
+  return rec;
+};
+const remove = (id) => {
+  const list = all();
+  const i = list.findIndex((r) => r.id === id);
+  if (i >= 0) list.splice(i, 1);
+  dbSync.deleteWaRecord(id);
+};
+const feedOf = (userId) => all().find((r) => r.kind === 'cal_feed' && r.user_id === userId) || null;
+
+/* ------------------------------------------------------------------ */
+/* Access                                                              */
+/* ------------------------------------------------------------------ */
+
+const requireCompany = (req, res, next) => {
+  if (isSuperAdmin(req.user)) return res.status(403).json({ success: false, message: 'The calendar belongs to company accounts.' });
+  const isOwner = isOwnerUser(req.user);
+  const owner = isOwner ? (dataStore.users.find((u) => u.id === req.user.id) || req.user) : ownerOf(req.user);
+  if (!owner) return res.status(403).json({ success: false, message: 'Company not found' });
+  const me = dataStore.users.find((u) => u.id === req.user.id) || req.user;
+  // Everyone the owner can see: the owner and the staff that belong to them
+  let members = [me];
+  if (isOwner) {
+    const ctx = getTenantContext(req.user);
+    const ids = ctx.allowedUserIds || new Set([me.id]);
+    members = dataStore.users.filter((u) => ids.has(u.id) && u.id !== 'usr_super_admin' && u.is_active !== false);
+    if (!members.some((u) => u.id === me.id)) members.unshift(me);
+  }
+  req.cal = { me, isOwner, ownerId: owner.id, members };
+  return next();
+};
+
+/** Map any stored "assigned_to" (id, email or name) to a member id. */
+const memberResolver = (members) => {
+  const byKey = new Map();
+  for (const m of members) {
+    byKey.set(String(m.id), m.id);
+    if (m.email) byKey.set(String(m.email).toLowerCase(), m.id);
+  }
+  for (const m of members) {
+    if (m.name && !byKey.has(String(m.name).toLowerCase())) byKey.set(String(m.name).toLowerCase(), m.id);
+  }
+  return (v) => (v ? byKey.get(String(v)) || byKey.get(String(v).toLowerCase()) || null : null);
+};
+
+const publicMember = (u) => ({ id: u.id, name: u.name || u.email || 'Team member', role: isOwnerUser(u) ? 'owner' : 'staff', designation: u.designation || '' });
+
+/* ------------------------------------------------------------------ */
+/* Google / Outlook feed                                               */
+/* ------------------------------------------------------------------ */
+
+/** Check a pasted secret iCal address. Returns { url } or { error }. */
+const checkFeedUrl = (raw) => {
+  let s = str(raw, 2000);
+  if (!s) return { error: 'Paste the secret iCal address of your calendar.' };
+  if (/^webcals?:\/\//i.test(s)) s = s.replace(/^webcals?:\/\//i, 'https://');
+  let u;
+  try { u = new URL(s); } catch { return { error: 'That is not a web address. Copy the whole "Secret address in iCal format".' }; }
+  if (u.protocol !== 'https:') return { error: 'The address must start with https://' };
+  if (u.username || u.password || (u.port && u.port !== '443')) return { error: 'This address is not allowed.' };
+  const host = u.hostname.toLowerCase();
+  if (!ALLOWED_FEED_HOSTS.includes(host)) return { error: 'Only Google Calendar or Outlook calendar addresses can be connected.' };
+  if (host === 'calendar.google.com') {
+    if (!/^\/calendar\/ical\/[^/]+\/private-[^/]+\/basic\.ics$/i.test(u.pathname)) {
+      if (/\/public\/basic\.ics$/i.test(u.pathname)) return { error: 'This is the public address. Copy the "Secret address in iCal format" instead (it has "private-" in it).' };
+      return { error: 'Copy the "Secret address in iCal format" from your Google Calendar settings (it ends with basic.ics).' };
+    }
+  } else if (!/\.ics$/i.test(u.pathname)) {
+    return { error: 'Copy the ICS link of your Outlook calendar (it ends with .ics).' };
+  }
+  return { url: u.toString() };
+};
+
+/** Download and read a feed. Throws an Error with a friendly message. */
+// Local demos and guide screenshots only: read a sample calendar instead of Google (never in production)
+const feedTarget = (url) => (process.env.CALENDAR_FEED_OVERRIDE && process.env.NODE_ENV !== 'production' ? process.env.CALENDAR_FEED_OVERRIDE : url);
+
+const fetchFeed = async (url, now = Date.now()) => {
+  let res;
+  try {
+    res = await fetch(feedTarget(url), { redirect: 'manual', signal: AbortSignal.timeout(20000), headers: { Accept: 'text/calendar, */*;q=0.1', 'User-Agent': 'TravelTradeCRM-Calendar/1.0' } });
+  } catch (e) {
+    throw new Error('Could not reach the calendar. Please try again in a minute.');
+  }
+  if (res.status >= 300 && res.status < 400) throw new Error('The calendar address moved. Copy the secret address again.');
+  if (res.status === 404 || res.status === 401 || res.status === 403) throw new Error('The calendar refused the address. It may have been reset: copy the secret address again.');
+  if (!res.ok) throw new Error(`The calendar answered with an error (${res.status}). Please try again later.`);
+  const len = Number(res.headers.get('content-length') || 0);
+  if (len > FEED_MAX_BYTES) throw new Error('This calendar is too big to connect.');
+  const text = await res.text();
+  if (text.length > FEED_MAX_BYTES) throw new Error('This calendar is too big to connect.');
+  const today = localParts(now).date;
+  const fromMs = Date.parse(`${addDays(today, -FEED_PAST_DAYS)}T00:00:00${TZ_OFFSET}`);
+  const toMs = Date.parse(`${addDays(today, FEED_FUTURE_DAYS)}T00:00:00${TZ_OFFSET}`);
+  try {
+    return parseIcs(text, { fromMs, toMs, defaultOffsetMin: offsetMin });
+  } catch (e) {
+    throw new Error(e.code === 'NOT_ICS' ? 'This address did not return a calendar. Copy the "Secret address in iCal format".' : 'The calendar file could not be read.');
+  }
+};
+
+/** Refresh one feed record in place (never throws). */
+const syncFeed = async (feed, now = Date.now()) => {
+  const url = decryptSecret(feed.url_enc);
+  if (!url) {
+    save({ ...feed, last_error: 'The saved address could not be read. Please connect again.', last_try: new Date(now).toISOString() });
+    return false;
+  }
+  try {
+    const events = await fetchFeed(url, now);
+    const fresh = feedOf(feed.user_id);
+    if (!fresh) return false; // disconnected meanwhile
+    save({ ...fresh, events, last_sync: new Date(now).toISOString(), last_try: new Date(now).toISOString(), last_error: '' });
+    return true;
+  } catch (e) {
+    const fresh = feedOf(feed.user_id);
+    if (fresh) save({ ...fresh, last_error: e.message, last_try: new Date(now).toISOString() });
+    return false;
+  }
+};
+
+const syncing = new Set();
+const syncInBackground = (feed) => {
+  if (!feed || syncing.has(feed.id)) return;
+  syncing.add(feed.id);
+  syncFeed(feed).finally(() => syncing.delete(feed.id));
+};
+
+const feedStatus = (feed) => (feed
+  ? {
+    connected: true,
+    provider: feed.provider || 'google',
+    label: feed.label || '',
+    events: Array.isArray(feed.events) ? feed.events.length : 0,
+    last_sync: feed.last_sync || null,
+    last_error: feed.last_error || '',
+    connected_at: feed.created_at || null,
+  }
+  : { connected: false });
+
+/* ------------------------------------------------------------------ */
+/* Calendar items                                                      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Everything on the calendar between from and to (business-local dates, inclusive) for the given people.
+ * Each item: { id, source, title, date, time, end_date, end_time, all_day, user_id, status, detail, location, lead_id, editable }
+ */
+const buildItems = ({ from, to, people, me, isOwner, now = Date.now() }) => {
+  const resolve = memberResolver(people);
+  const ids = new Set(people.map((p) => p.id));
+  const inRange = (d) => d && d >= from && d <= to;
+  const items = [];
+  const hide = (key) => !isOwner && viewBlocked(me, key);
+
+  if (!hide('view_tasks')) {
+    for (const t of dataStore.tasks) {
+      const uid = resolve(t.assigned_to) || (!t.assigned_to ? resolve(t.created_by_id || t.created_by) : null);
+      if (!uid || !ids.has(uid)) continue;
+      const date = dayOf(t.due_date);
+      if (!inRange(date)) continue;
+      const time = normTime(t.deadline_time || t.due_time);
+      items.push({
+        id: `task:${t.id}`, ref_id: t.id, source: 'task', title: t.title || 'Task', date, time, all_day: !time,
+        user_id: uid, status: t.status || 'Pending', priority: t.priority || '', detail: t.description || '', lead_id: t.lead_id || null,
+      });
+    }
+  }
+  if (!hide('view_followup')) {
+    for (const f of dataStore.followUps) {
+      const uid = resolve(f.assigned_to) || (!f.assigned_to ? resolve(f.created_by_id) : null);
+      if (!uid || !ids.has(uid)) continue;
+      const date = dayOf(f.scheduled_date || f.date);
+      if (!inRange(date)) continue;
+      const time = normTime(f.scheduled_time || f.time);
+      items.push({
+        id: `fu:${f.id}`, ref_id: f.id, source: 'followup',
+        title: `${f.type || 'Follow-up'}: ${f.client_name || f.lead_name || 'buyer'}`.slice(0, 200),
+        date, time, all_day: !time, user_id: uid, status: f.status || 'Scheduled',
+        detail: [f.company, f.agenda].filter(Boolean).join(' · '), lead_id: f.lead_id || null,
+      });
+    }
+  }
+  if (!hide('view_leads')) {
+    for (const l of dataStore.leads) {
+      if (FINAL_STAGES.includes(String(l.stage || '').toLowerCase())) continue;
+      const uid = resolve(l.assigned_to) || (!l.assigned_to ? resolve(l.created_by_id) : null);
+      if (!uid || !ids.has(uid)) continue;
+      const date = dayOf(l.follow_up_date);
+      if (!inRange(date)) continue;
+      const time = normTime(l.follow_up_time);
+      items.push({
+        id: `lead:${l.id}`, ref_id: l.id, source: 'lead', title: `Call: ${l.company_name || l.name || 'buyer'}`.slice(0, 200),
+        date, time, all_day: !time, user_id: uid, status: l.stage || '',
+        detail: [l.next_follow_up_action, l.contact_person, l.country].filter(Boolean).join(' · '), lead_id: l.id,
+      });
+    }
+  }
+  for (const e of all()) {
+    if (e.kind !== 'cal_event' || !ids.has(e.user_id)) continue;
+    const endDate = e.end_date && e.end_date >= e.date ? e.end_date : e.date;
+    if (!(e.date <= to && endDate >= from)) continue;
+    items.push({
+      id: `event:${e.id}`, ref_id: e.id, source: 'event', title: e.title, date: e.date, end_date: endDate !== e.date ? endDate : undefined,
+      time: e.all_day ? '' : (e.start_time || ''), end_time: e.all_day ? '' : (e.end_time || ''), all_day: Boolean(e.all_day),
+      user_id: e.user_id, detail: e.note || '', location: e.location || '',
+      created_by: e.created_by, created_by_name: e.created_by_name || '',
+      editable: isOwner || (e.user_id === me.id && e.created_by === me.id),
+    });
+  }
+  for (const feed of all()) {
+    if (feed.kind !== 'cal_feed' || !ids.has(feed.user_id) || !Array.isArray(feed.events)) continue;
+    for (const ev of feed.events) {
+      const s = Date.parse(ev.start);
+      const e = Date.parse(ev.end);
+      if (Number.isNaN(s)) continue;
+      let date; let endDate; let time = ''; let endTime = '';
+      if (ev.all_day) {
+        date = ev.start.slice(0, 10);
+        endDate = Number.isNaN(e) ? date : addDays(new Date(e).toISOString().slice(0, 10), -1);
+        if (endDate < date) endDate = date;
+      } else {
+        const a = localParts(s);
+        const b = localParts(Number.isNaN(e) ? s : e);
+        date = a.date; time = a.time;
+        endDate = b.date; endTime = b.time;
+        // An event ending exactly at midnight belongs to the day before
+        if (endDate > date && endTime === '00:00') { endDate = addDays(endDate, -1); endTime = '23:59'; }
+      }
+      if (!(date <= to && endDate >= from)) continue;
+      items.push({
+        id: `google:${feed.user_id}:${crypto.createHash('sha1').update(`${ev.uid}|${ev.start}`).digest('hex').slice(0, 16)}`,
+        source: 'google', title: ev.title, date, end_date: endDate !== date ? endDate : undefined, time, end_time: endTime,
+        all_day: Boolean(ev.all_day), user_id: feed.user_id, location: ev.location || '', provider: feed.provider || 'google',
+      });
+    }
+  }
+  items.sort((a, b) => (a.date + (a.all_day ? '' : a.time || '99')).localeCompare(b.date + (b.all_day ? '' : b.time || '99')));
+  return items;
+};
+
+/** GET /calendar?from=YYYY-MM-DD&to=YYYY-MM-DD[&user=<id>] */
+const getCalendar = async (req, res) => {
+  const { me, isOwner, members } = req.cal;
+  const today = todayISO();
+  const from = DATE.test(String(req.query.from || '')) ? req.query.from : addDays(today, -7);
+  const to = DATE.test(String(req.query.to || '')) ? req.query.to : addDays(today, 35);
+  if (to < from) return ApiResponse.error(res, 'The end date is before the start date.', 400);
+  if (daysBetween(from, to) > MAX_RANGE_DAYS) return ApiResponse.error(res, `Choose at most ${MAX_RANGE_DAYS} days at a time.`, 400);
+
+  let people = isOwner ? members : [me];
+  const wanted = str(req.query.user, 100);
+  if (isOwner && wanted && wanted !== 'all') {
+    people = members.filter((m) => m.id === wanted);
+    if (!people.length) return ApiResponse.error(res, 'That person is not in your company.', 404);
+  }
+
+  // Old Google copies are refreshed in the background; this answer uses what is saved
+  for (const p of people) {
+    const feed = feedOf(p.id);
+    if (feed && Date.now() - (Date.parse(feed.last_try || feed.last_sync || 0) || 0) > FEED_REFRESH_MS + 5 * 60000) syncInBackground(feed);
+  }
+
+  const items = buildItems({ from, to, people, me, isOwner });
+  const feeds = {};
+  for (const p of people) {
+    const f = feedOf(p.id);
+    if (f) feeds[p.id] = { connected: true, last_sync: f.last_sync || null, last_error: f.last_error ? 'error' : '' };
+  }
+  return ApiResponse.success(res, {
+    from, to, today,
+    is_owner: isOwner,
+    me: me.id,
+    members: (isOwner ? members : [me]).map(publicMember),
+    feeds,
+    items,
+  }, 'Calendar');
+};
+
+/* ------------------------------------------------------------------ */
+/* Calendar entries                                                    */
+/* ------------------------------------------------------------------ */
+
+const readEvent = (body, { isOwner, members, me }) => {
+  const title = str(body.title, 160);
+  if (!title) return { error: 'Give the entry a title.' };
+  const date = str(body.date, 10);
+  if (!DATE.test(date)) return { error: 'Choose a date.' };
+  let endDate = str(body.end_date, 10);
+  if (endDate && !DATE.test(endDate)) return { error: 'The end date is not valid.' };
+  if (endDate && endDate < date) return { error: 'The end date is before the start date.' };
+  if (endDate && daysBetween(date, endDate) > 31) return { error: 'An entry can last at most 31 days.' };
+  if (endDate === date) endDate = '';
+  const allDay = Boolean(body.all_day);
+  const start = allDay ? '' : normTime(body.start_time);
+  const end = allDay ? '' : normTime(body.end_time);
+  if (!allDay && !start) return { error: 'Choose a start time, or tick "All day".' };
+  if (!allDay && end && !endDate && end <= start) return { error: 'The end time must be after the start time.' };
+  let userId = me.id;
+  if (body.user_id && body.user_id !== me.id) {
+    if (!isOwner) return { error: 'You can only add entries to your own calendar.', status: 403 };
+    if (!members.some((m) => m.id === body.user_id)) return { error: 'That person is not in your company.', status: 404 };
+    userId = body.user_id;
+  }
+  return {
+    value: {
+      title, date, end_date: endDate, all_day: allDay, start_time: start, end_time: end, user_id: userId,
+      note: str(body.note, 1000), location: str(body.location, 200),
+    },
+  };
+};
+
+const createEvent = async (req, res) => {
+  const r = readEvent(req.body || {}, req.cal);
+  if (r.error) return ApiResponse.error(res, r.error, r.status || 400);
+  const { me, ownerId } = req.cal;
+  const mine = all().filter((x) => x.kind === 'cal_event' && x.owner_id === ownerId).length;
+  if (mine >= 20000) return ApiResponse.error(res, 'Your company has too many calendar entries. Delete old ones first.', 400);
+  const now = new Date().toISOString();
+  const rec = save({
+    id: newId('cal'), kind: 'cal_event', owner_id: ownerId, ...r.value,
+    created_by: me.id, created_by_name: me.name || '', created_at: now, updated_at: now,
+  });
+  return ApiResponse.success(res, rec, 'Added to the calendar', 201);
+};
+
+const findEditable = (req) => {
+  const { me, isOwner, ownerId } = req.cal;
+  const rec = all().find((x) => x.kind === 'cal_event' && x.id === req.params.id && x.owner_id === ownerId);
+  if (!rec) return { status: 404, error: 'Entry not found' };
+  if (!isOwner && !(rec.user_id === me.id && rec.created_by === me.id)) {
+    return { status: rec.user_id === me.id ? 403 : 404, error: rec.user_id === me.id ? 'Your company owner added this entry, so only they can change it.' : 'Entry not found' };
+  }
+  return { rec };
+};
+
+const updateEvent = async (req, res) => {
+  const f = findEditable(req);
+  if (f.error) return ApiResponse.error(res, f.error, f.status);
+  const r = readEvent({ ...f.rec, ...(req.body || {}) }, req.cal);
+  if (r.error) return ApiResponse.error(res, r.error, r.status || 400);
+  const rec = save({ ...f.rec, ...r.value, updated_at: new Date().toISOString() });
+  return ApiResponse.success(res, rec, 'Entry updated');
+};
+
+const deleteEvent = async (req, res) => {
+  const f = findEditable(req);
+  if (f.error) return ApiResponse.error(res, f.error, f.status);
+  remove(f.rec.id);
+  return ApiResponse.success(res, { id: f.rec.id }, 'Entry deleted');
+};
+
+/* ------------------------------------------------------------------ */
+/* Connect my Google calendar                                          */
+/* ------------------------------------------------------------------ */
+
+const getFeed = async (req, res) => ApiResponse.success(res, feedStatus(feedOf(req.cal.me.id)), 'Calendar connection');
+
+const connectFeed = async (req, res) => {
+  const { me, ownerId } = req.cal;
+  const checked = checkFeedUrl(req.body && req.body.url);
+  if (checked.error) return ApiResponse.error(res, checked.error, 400);
+  let events;
+  try {
+    events = await fetchFeed(checked.url);
+  } catch (e) {
+    return ApiResponse.error(res, e.message, 400);
+  }
+  const host = new URL(checked.url).hostname;
+  const now = new Date().toISOString();
+  const old = feedOf(me.id);
+  const rec = save({
+    ...(old || {}),
+    id: old ? old.id : `calfeed_${me.id}`,
+    kind: 'cal_feed', owner_id: ownerId, user_id: me.id,
+    provider: host === 'calendar.google.com' ? 'google' : 'outlook',
+    label: str(req.body && req.body.label, 60) || (host === 'calendar.google.com' ? 'Google Calendar' : 'Outlook Calendar'),
+    url_enc: encryptSecret(checked.url),
+    events, last_sync: now, last_try: now, last_error: '',
+    created_at: old ? old.created_at : now,
+  });
+  return ApiResponse.success(res, feedStatus(rec), `Connected. ${events.length} event${events.length === 1 ? '' : 's'} found.`);
+};
+
+const syncNow = async (req, res) => {
+  const feed = feedOf(req.cal.me.id);
+  if (!feed) return ApiResponse.error(res, 'Connect your calendar first.', 400);
+  await syncFeed(feed);
+  const fresh = feedOf(req.cal.me.id);
+  if (fresh && fresh.last_error) return ApiResponse.error(res, fresh.last_error, 502);
+  return ApiResponse.success(res, feedStatus(fresh), 'Calendar refreshed');
+};
+
+const disconnectFeed = async (req, res) => {
+  const feed = feedOf(req.cal.me.id);
+  if (feed) remove(feed.id);
+  return ApiResponse.success(res, { connected: false }, 'Your calendar is disconnected and its saved events are deleted.');
+};
+
+/* ------------------------------------------------------------------ */
+/* Background refresh                                                  */
+/* ------------------------------------------------------------------ */
+
+let timer = null;
+const refreshAll = async (now = Date.now()) => {
+  const feeds = all().filter((r) => r.kind === 'cal_feed');
+  let done = 0;
+  for (const feed of feeds) {
+    // A removed staff login takes its connected calendar with it
+    if (dataStore.users.length && !dataStore.users.some((u) => u.id === feed.user_id)) { remove(feed.id); continue; }
+    const last = Date.parse(feed.last_try || feed.last_sync || 0) || 0;
+    if (now - last < FEED_REFRESH_MS - 30000 || syncing.has(feed.id)) continue;
+    syncing.add(feed.id);
+    try { await syncFeed(feed, now); done += 1; } finally { syncing.delete(feed.id); }
+  }
+  return done;
+};
+const startCalendarSync = () => {
+  if (timer) return;
+  // First run a minute after start, then every 5 minutes (each feed itself is refreshed every 15)
+  setTimeout(() => refreshAll().catch(() => {}), 60000).unref();
+  timer = setInterval(() => refreshAll().catch(() => {}), 5 * 60000);
+  timer.unref();
+};
+
+module.exports = {
+  requireCompany,
+  getCalendar,
+  createEvent,
+  updateEvent,
+  deleteEvent,
+  getFeed,
+  connectFeed,
+  syncNow,
+  disconnectFeed,
+  startCalendarSync,
+  // for tests
+  _internal: { checkFeedUrl, buildItems, normTime, dayOf, refreshAll, fetchFeed },
+};

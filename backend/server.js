@@ -44,6 +44,11 @@ const startServer = async () => {
     require('./src/controllers/social.controller').startSocialResults();
   }
 
+  // Refreshes the Google / Outlook calendars people connected (every 15 minutes)
+  if (process.env.CALENDAR_SYNC_DISABLED !== 'true') {
+    require('./src/controllers/calendar.controller').startCalendarSync();
+  }
+
   // Follow-up, task and bell reminders on staff phones / desktops (Web Push)
   if (process.env.PUSH_DISABLED !== 'true') {
     require('./src/services/push.service').startPushScheduler();

@@ -96,6 +96,32 @@ export const HELP_SECTIONS = [
     ],
   },
   {
+    id: 'calendar',
+    tab: 'calendar',
+    title: 'Calendar & Google Calendar',
+    roles: ['owner', 'staff'],
+    summary: 'One calendar with your tasks, follow-ups, lead calls, calendar entries and (if you connect it) your Google Calendar. The owner sees the whole team.',
+    how: [
+      'Staff see only their own calendar. The owner sees everyone in one calendar, each person in their own colour, and can filter to one person.',
+      'Tasks, follow-ups and lead follow-up calls appear by themselves on their date and time. Click one and “Open in …” to work on it.',
+      '“+ Add entry” adds a meeting, visit or leave (one day or several). The owner can put an entry on a staff member’s calendar; staff see it but cannot change it.',
+      'Connect Google Calendar: Google → CRM only. Events you add in Google show here within about 15 minutes. The CRM never changes or adds anything in Google, and CRM entries are not sent to Google.',
+      'Add things in Google as an “Event”. Google “Tasks” (with a tick box) are not shared by Google, so they do not show here.',
+    ],
+    steps: [
+      'Computer: open calendar.google.com → gear → Settings → click your name (left) → Integrate calendar.',
+      'Copy “Secret address in iCal format” (not the Public address).',
+      'CRM: Calendar → Connect Google Calendar → paste → Connect. The PDF guide “Calendar: connect your Google Calendar” shows every step with pictures.',
+    ],
+    issues: [
+      { q: '“This is the public address”', a: 'Copy the Secret address in iCal format instead. It has “private-” in it.' },
+      { q: 'I can’t find “Integrate calendar”', a: 'It is only on calendar.google.com on a computer, not in the phone app. On a phone, open it in Chrome and tick “Desktop site”. Some company Google accounts have it switched off by the admin.' },
+      { q: 'My new Google event is not showing', a: 'Wait up to 15 minutes or press My Google Calendar → Refresh now. Check it is an Event, not a Google Task.' },
+      { q: 'My CRM entry is not in Google Calendar', a: 'That is normal: the CRM only reads Google, it never writes to it.' },
+      { q: 'I don’t use Google Calendar', a: 'No problem. Use “+ Add entry” in the CRM; your tasks and follow-ups show anyway. Every Gmail account already has a Google Calendar if you want to start: calendar.google.com or the Google Calendar app → + Create → Event.' },
+    ],
+  },
+  {
     id: 'tasks',
     tab: 'tasks',
     title: 'Task Management',

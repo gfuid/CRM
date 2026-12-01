@@ -38,6 +38,7 @@ const TaskManagement = lazyWithRetry(() => import('./pages/TaskManagement'));
 const Activity = lazyWithRetry(() => import('./pages/Activity'));
 const Outreach = lazyWithRetry(() => import('./pages/Outreach'));
 const MyDays = lazyWithRetry(() => import('./pages/MyDays'));
+const CalendarPage = lazyWithRetry(() => import('./pages/Calendar'));
 const FollowUp = lazyWithRetry(() => import('./pages/FollowUp'));
 const LoginPage = lazyWithRetry(() => import('./pages/LoginPage'));
 const RegisterPage = lazyWithRetry(() => import('./pages/RegisterPage'));
@@ -58,6 +59,7 @@ const tabNames = {
   outreach: 'Outreach',
   mydays: 'My Days',
   followup: 'Follow up',
+  calendar: 'Calendar',
   email: 'Email Marketing',
   whatsapp: 'WhatsApp Marketing',
   aicalls: 'AI Calling',
@@ -321,6 +323,8 @@ function AppContent() {
         return <MyDays />;
       case 'followup':
         return <FollowUp />;
+      case 'calendar':
+        return <CalendarPage />;
       case 'aicalls':
         return isOwner ? <AiCalling /> : <Analytics />;
       case 'quotes':

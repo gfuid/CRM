@@ -4,6 +4,7 @@ import {
   Users,
   ListTodo,
   CalendarClock,
+  CalendarDays,
   Menu,
   X,
   LayoutGrid,
@@ -45,6 +46,7 @@ export default function MobileTabBar({
   const secondaryTabs = [
     { id: 'activity', label: 'Activity Logs', icon: LayoutGrid, desc: 'Audit trail of trade updates' },
     { id: 'outreach', label: 'Outreach Matrix', icon: Table, desc: 'Touchpoint conversions' },
+    { id: 'calendar', label: isOwner ? 'Team Calendar' : 'My Calendar', icon: CalendarDays, desc: isOwner ? 'The whole team schedule in one calendar' : 'Your tasks, follow-ups and Google Calendar' },
     { id: 'mydays', label: 'My Days Worklog', icon: Calendar, desc: 'Daily work timeline' },
     { id: 'review', label: isOwner ? 'Team Review' : 'My Performance', icon: ClipboardCheck, desc: 'Tasks, follow-ups and remarks per person' },
     { id: 'shipping', label: 'Shipping & Costing', icon: Ship, desc: 'Cost sheets, quotations and shipment tasks' },
@@ -56,7 +58,7 @@ export default function MobileTabBar({
     { id: 'support', label: 'Help & Support', icon: LifeBuoy, desc: 'Ask the AI assistant or raise a ticket' },
   ].filter((t) => t.visible !== false);
 
-  const isMoreActive = ['activity', 'outreach', 'mydays', 'email', 'whatsapp', 'aicalls', 'social', 'quotes', 'shipping'].includes(activeTab);
+  const isMoreActive = ['activity', 'outreach', 'calendar', 'mydays', 'email', 'whatsapp', 'aicalls', 'social', 'quotes', 'shipping'].includes(activeTab);
 
   return (
     <>

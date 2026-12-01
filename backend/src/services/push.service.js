@@ -168,6 +168,19 @@ const dueFor = (user, now = Date.now()) => {
       tab: 'tasks', tag: `task-${t.id}`,
     });
   }
+  // Calendar entries with a start time (typed into the Calendar page)
+  for (const e of dataStore.waRecords || []) {
+    if (e.kind !== 'cal_event' || e.user_id !== uid || e.all_day) continue;
+    const day = dayOf(e.date);
+    const time = timeOf(e.start_time);
+    if (!day || !time) continue;
+    const at = localDateTime(day, time);
+    add(`cal:${e.id}:${day}T${time}`, at ? at.getTime() : null, {
+      title: `Now: ${e.title || 'calendar entry'}`,
+      body: [e.location, e.note].filter(Boolean).join(' · ').slice(0, 200) || 'From your calendar.',
+      tab: 'calendar', tag: `cal-${e.id}`,
+    });
+  }
   // Only things that happen after the first device was added (no flood of old items)
   const since = Date.parse(findRow(`push:${uid}`)?.devices?.slice(-1)[0]?.added_at || '') || 0;
   // A new task someone else gave this person
