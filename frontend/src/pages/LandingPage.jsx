@@ -305,6 +305,8 @@ export default function LandingPage({ onLoginClick, onRegisterClick }) {
           <div className="flex items-center gap-4 text-xs font-medium text-slate-500">
             <a href="/privacy" className="hover:text-slate-900">Privacy Policy</a>
             <a href="/terms" className="hover:text-slate-900">Terms of Service</a>
+            <a href="/refund" className="hover:text-slate-900">Refund Policy</a>
+            <a href="/contact" className="hover:text-slate-900">Contact Us</a>
             <a href="/data-deletion" className="hover:text-slate-900">Data Deletion</a>
           </div>
         </div>

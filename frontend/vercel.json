@@ -25,6 +25,26 @@
       "destination": "/data-deletion.html"
     },
     {
+      "source": "/refund",
+      "destination": "/refund.html"
+    },
+    {
+      "source": "/refund-policy",
+      "destination": "/refund.html"
+    },
+    {
+      "source": "/cancellation-policy",
+      "destination": "/refund.html"
+    },
+    {
+      "source": "/contact",
+      "destination": "/contact.html"
+    },
+    {
+      "source": "/contact-us",
+      "destination": "/contact.html"
+    },
+    {
       "source": "/((?!assets/).*)",
       "destination": "/index.html"
     }
