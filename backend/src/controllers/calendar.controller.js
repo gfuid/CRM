@@ -22,6 +22,14 @@ const { getTenantContext } = require('../utils/tenantScope');
 const { ownerOf } = require('../utils/usage');
 const { encryptSecret, decryptSecret } = require('../services/mailer.service');
 const { parseIcs } = require('../services/ical.service');
+const config = require('../config/env');
+const gcal = require('../services/googleCalendar.service');
+
+// Two-way Google sync: what goes from the CRM to Google, by default
+const DEFAULT_PUSH = { entries: true, tasks: true, followups: true, leads: true };
+const PUSH_PAST_DAYS = 7;
+const PUSH_FUTURE_DAYS = 90;
+const PUSH_MAX_OPS = 200; // per person per run; the rest follows in the next run
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^([01]?\d|2[0-3]):[0-5]\d$/;
@@ -190,6 +198,7 @@ const fetchFeed = async (url, now = Date.now()) => {
 
 /** Refresh one feed record in place (never throws). */
 const syncFeed = async (feed, now = Date.now()) => {
+  if (feed.provider === 'google_oauth') return syncGoogle(feed, now);
   const url = decryptSecret(feed.url_enc);
   if (!url) {
     save({ ...feed, last_error: 'The saved address could not be read. Please connect again.', last_try: new Date(now).toISOString() });
@@ -219,13 +228,19 @@ const feedStatus = (feed) => (feed
   ? {
     connected: true,
     provider: feed.provider || 'google',
+    two_way: feed.provider === 'google_oauth',
+    google_email: feed.google_email || '',
+    push: feed.provider === 'google_oauth' ? { ...DEFAULT_PUSH, ...(feed.push || {}) } : undefined,
+    pushed: feed.provider === 'google_oauth' ? Object.keys(feed.push_map || {}).length : undefined,
+    last_push: feed.last_push || null,
     label: feed.label || '',
     events: Array.isArray(feed.events) ? feed.events.length : 0,
     last_sync: feed.last_sync || null,
     last_error: feed.last_error || '',
     connected_at: feed.created_at || null,
+    oauth_available: gcal.ready(),
   }
-  : { connected: false });
+  : { connected: false, oauth_available: gcal.ready() });
 
 /* ------------------------------------------------------------------ */
 /* Calendar items                                                      */
@@ -354,11 +369,12 @@ const getCalendar = async (req, res) => {
   const feeds = {};
   for (const p of people) {
     const f = feedOf(p.id);
-    if (f) feeds[p.id] = { connected: true, last_sync: f.last_sync || null, last_error: f.last_error ? 'error' : '' };
+    if (f) feeds[p.id] = { connected: true, two_way: f.provider === 'google_oauth', last_sync: f.last_sync || null, last_error: f.last_error ? 'error' : '' };
   }
   return ApiResponse.success(res, {
     from, to, today,
     is_owner: isOwner,
+    google_signin: gcal.ready(),
     me: me.id,
     members: (isOwner ? members : [me]).map(publicMember),
     feeds,
@@ -410,6 +426,7 @@ const createEvent = async (req, res) => {
     id: newId('cal'), kind: 'cal_event', owner_id: ownerId, ...r.value,
     created_by: me.id, created_by_name: me.name || '', created_at: now, updated_at: now,
   });
+  pushSoon(rec.user_id);
   return ApiResponse.success(res, rec, 'Added to the calendar', 201);
 };
 
@@ -429,6 +446,8 @@ const updateEvent = async (req, res) => {
   const r = readEvent({ ...f.rec, ...(req.body || {}) }, req.cal);
   if (r.error) return ApiResponse.error(res, r.error, r.status || 400);
   const rec = save({ ...f.rec, ...r.value, updated_at: new Date().toISOString() });
+  pushSoon(rec.user_id);
+  if (f.rec.user_id !== rec.user_id) pushSoon(f.rec.user_id);
   return ApiResponse.success(res, rec, 'Entry updated');
 };
 
@@ -436,6 +455,7 @@ const deleteEvent = async (req, res) => {
   const f = findEditable(req);
   if (f.error) return ApiResponse.error(res, f.error, f.status);
   remove(f.rec.id);
+  pushSoon(f.rec.user_id);
   return ApiResponse.success(res, { id: f.rec.id }, 'Entry deleted');
 };
 
@@ -458,8 +478,9 @@ const connectFeed = async (req, res) => {
   const host = new URL(checked.url).hostname;
   const now = new Date().toISOString();
   const old = feedOf(me.id);
+  // Moving from "Sign in with Google" to a secret address: give the Google access back
+  if (old && old.provider === 'google_oauth') gcal.revoke(decryptSecret(old.token_enc)).catch(() => {});
   const rec = save({
-    ...(old || {}),
     id: old ? old.id : `calfeed_${me.id}`,
     kind: 'cal_feed', owner_id: ownerId, user_id: me.id,
     provider: host === 'calendar.google.com' ? 'google' : 'outlook',
@@ -482,8 +503,255 @@ const syncNow = async (req, res) => {
 
 const disconnectFeed = async (req, res) => {
   const feed = feedOf(req.cal.me.id);
+  let removed = 0;
+  if (feed && feed.provider === 'google_oauth') {
+    const refresh = decryptSecret(feed.token_enc);
+    // Take the CRM-made events out of Google too (unless asked to keep them), then give Google access back
+    if (refresh && !(req.query.keep === '1' || (req.body && req.body.keep_in_google))) {
+      try {
+        const tok = await gcal.accessToken(refresh);
+        for (const v of Object.values(feed.push_map || {}).slice(0, 500)) {
+          try { await gcal.deleteEvent(tok, v.g); removed += 1; } catch { /* skip */ }
+        }
+      } catch { /* access already gone */ }
+    }
+    if (refresh) await gcal.revoke(refresh);
+  }
   if (feed) remove(feed.id);
-  return ApiResponse.success(res, { connected: false }, 'Your calendar is disconnected and its saved events are deleted.');
+  const extra = removed ? ` ${removed} CRM item${removed === 1 ? ' was' : 's were'} removed from Google Calendar.` : '';
+  return ApiResponse.success(res, { connected: false, oauth_available: gcal.ready() }, `Your calendar is disconnected and its saved events are deleted from the CRM.${extra}`);
+};
+
+/* ------------------------------------------------------------------ */
+/* Two-way Google Calendar ("Sign in with Google")                     */
+/* ------------------------------------------------------------------ */
+
+const userOf = (id) => dataStore.users.find((u) => u.id === id) || null;
+const sha = (v) => crypto.createHash('sha1').update(JSON.stringify(v)).digest('hex').slice(0, 20);
+const isoAt = (day, time) => new Date(`${day}T${time}:00${TZ_OFFSET}`).toISOString();
+
+const tokenFor = async (feed) => {
+  const refresh = decryptSecret(feed.token_enc);
+  if (!refresh) { const e = new Error('The saved Google access could not be read. Please connect Google Calendar again.'); e.code = 'REVOKED'; throw e; }
+  return gcal.accessToken(refresh);
+};
+
+/** One CRM item as a Google event body. */
+const googleBody = (it) => {
+  const summary = it.source === 'task' ? `Task: ${it.title}` : it.title;
+  const lines = [];
+  if (it.detail) lines.push(it.detail);
+  if (it.status && it.source !== 'event') lines.push(`Status: ${it.status}`);
+  lines.push(`From Travel-Trade CRM: ${config.appUrl}/?tab=calendar`);
+  const body = {
+    summary: summary.slice(0, 250),
+    description: lines.join('\n\n').slice(0, 2000),
+    location: it.location || '',
+    extendedProperties: { private: { [gcal.CRM_MARK]: '1', crm_key: it.id } },
+    reminders: { useDefault: true },
+  };
+  if (it.all_day || !it.time) {
+    body.start = { date: it.date };
+    body.end = { date: addDays(it.end_date || it.date, 1) };
+  } else {
+    const start = isoAt(it.date, it.time);
+    let end = it.end_time ? isoAt(it.end_date || it.date, it.end_time) : null;
+    if (!end || Date.parse(end) <= Date.parse(start)) end = new Date(Date.parse(start) + (it.source === 'event' ? 60 : 30) * 60000).toISOString();
+    body.start = { dateTime: start };
+    body.end = { dateTime: end };
+  }
+  return body;
+};
+
+/** What the CRM wants in this person's Google Calendar right now: Map key -> { body, day }. */
+const desiredPushes = (feed, now = Date.now()) => {
+  const user = userOf(feed.user_id);
+  const out = new Map();
+  if (!user) return out;
+  const set = { ...DEFAULT_PUSH, ...(feed.push || {}) };
+  const today = localParts(now).date;
+  const items = buildItems({ from: addDays(today, -PUSH_PAST_DAYS), to: addDays(today, PUSH_FUTURE_DAYS), people: [user], me: user, isOwner: isOwnerUser(user), now });
+  const allow = { event: set.entries, task: set.tasks, followup: set.followups, lead: set.leads };
+  for (const it of items) {
+    if (!allow[it.source]) continue;
+    if (it.source !== 'lead' && ['Completed', 'Cancelled'].includes(it.status)) continue;
+    out.set(it.id, { body: googleBody(it), day: it.end_date || it.date });
+  }
+  return out;
+};
+
+/**
+ * Bring the CRM-made events in Google in line with the CRM: add new ones, change changed ones,
+ * delete ones that were deleted / completed in the CRM. Past items that only left the window stay in Google.
+ * Returns the number of Google calls made.
+ */
+const pushGoogle = async (feed, now = Date.now(), token = null) => {
+  const want = desiredPushes(feed, now);
+  const map = { ...(feed.push_map || {}) };
+  const windowStart = addDays(localParts(now).date, -PUSH_PAST_DAYS);
+  const ops = [];
+  let forgot = false;
+  for (const [key, w] of want) {
+    const h = sha(w.body);
+    const cur = map[key];
+    if (!cur) ops.push({ type: 'insert', key, body: w.body, h, d: w.day });
+    else if (cur.h !== h) ops.push({ type: 'patch', key, body: w.body, h, d: w.day, g: cur.g });
+  }
+  for (const key of Object.keys(map)) {
+    if (want.has(key)) continue;
+    if (map[key].d && map[key].d < windowStart) { delete map[key]; forgot = true; continue; }
+    ops.push({ type: 'delete', key, g: map[key].g });
+  }
+  const stamp = new Date(now).toISOString();
+  if (!ops.length) {
+    const fresh = feedOf(feed.user_id);
+    if (fresh && (forgot || !fresh.last_push)) save({ ...fresh, push_map: map, last_push: stamp });
+    return 0;
+  }
+  const tok = token || await tokenFor(feed);
+  let calls = 0;
+  let failed = 0;
+  for (const op of ops.slice(0, PUSH_MAX_OPS)) {
+    try {
+      if (op.type === 'insert') {
+        const ev = await gcal.insertEvent(tok, op.body);
+        map[op.key] = { g: ev.id, h: op.h, d: op.d };
+      } else if (op.type === 'patch') {
+        try {
+          await gcal.patchEvent(tok, op.g, op.body);
+          map[op.key] = { g: op.g, h: op.h, d: op.d };
+        } catch (e) {
+          if (e.status !== 404 && e.status !== 410) throw e;
+          // The person deleted it in Google: add it again
+          const ev = await gcal.insertEvent(tok, op.body);
+          map[op.key] = { g: ev.id, h: op.h, d: op.d };
+        }
+      } else {
+        await gcal.deleteEvent(tok, op.g);
+        delete map[op.key];
+      }
+      calls += 1;
+    } catch (e) {
+      if (e.code === 'REVOKED' || e.code === 'NO_SCOPE') throw e;
+      failed += 1;
+    }
+  }
+  const fresh = feedOf(feed.user_id);
+  if (fresh) save({ ...fresh, push_map: map, last_push: stamp, push_error: failed ? `${failed} item${failed === 1 ? '' : 's'} could not be sent to Google. Will try again.` : '' });
+  return calls;
+};
+
+/** Read the person's Google events, then send the CRM items (never throws). */
+const syncGoogle = async (feed, now = Date.now()) => {
+  const stamp = new Date(now).toISOString();
+  try {
+    const token = await tokenFor(feed);
+    const today = localParts(now).date;
+    const events = await gcal.listEvents(token, isoAt(addDays(today, -FEED_PAST_DAYS), '00:00'), isoAt(addDays(today, FEED_FUTURE_DAYS), '00:00'));
+    const fresh = feedOf(feed.user_id);
+    if (!fresh) return false;
+    const saved = save({ ...fresh, events, last_sync: stamp, last_try: stamp, last_error: '' });
+    await pushGoogle(saved, now, token);
+    return true;
+  } catch (e) {
+    const fresh = feedOf(feed.user_id);
+    if (fresh) save({ ...fresh, last_error: e.message, last_try: stamp });
+    return false;
+  }
+};
+
+/** Send CRM changes of one person to Google a few seconds after they happen. */
+const pushTimers = new Map();
+const pushSoon = (userId, delay = 3000) => {
+  const feed = feedOf(userId);
+  if (!feed || feed.provider !== 'google_oauth') return;
+  clearTimeout(pushTimers.get(userId));
+  const t = setTimeout(async () => {
+    pushTimers.delete(userId);
+    const f = feedOf(userId);
+    if (!f || syncing.has(f.id)) return;
+    syncing.add(f.id);
+    try { await pushGoogle(f); } catch (e) {
+      const fresh = feedOf(userId);
+      if (fresh) save({ ...fresh, last_error: e.message });
+    } finally { syncing.delete(f.id); }
+  }, delay);
+  if (t.unref) t.unref();
+  pushTimers.set(userId, t);
+};
+
+// Google needs the callback on our own domain: crm.travel-trade.co.in/oauth/google/callback is passed on to
+// this API by a Vercel rewrite (frontend/vercel.json). Set GOOGLE_REDIRECT_URI to that address on the server.
+const redirectUri = () => String(process.env.GOOGLE_REDIRECT_URI || `${config.apiPublicUrl}/api/v1/calendar/google/callback`).trim();
+const signState = (payload) => crypto.createHmac('sha256', config.jwtSecret).update(`gcal:${payload}`).digest('base64url');
+const makeState = (userId, ownerId) => {
+  const payload = Buffer.from(JSON.stringify({ u: userId, o: ownerId, t: Date.now(), n: crypto.randomBytes(6).toString('hex') })).toString('base64url');
+  return `${payload}.${signState(payload)}`;
+};
+const readState = (state) => {
+  const [payload, mac] = String(state || '').split('.');
+  if (!payload || !mac) return null;
+  const good = signState(payload);
+  if (mac.length !== good.length || !crypto.timingSafeEqual(Buffer.from(mac), Buffer.from(good))) return null;
+  try {
+    const s = JSON.parse(Buffer.from(payload, 'base64url').toString());
+    return Date.now() - s.t < 20 * 60 * 1000 ? s : null;
+  } catch { return null; }
+};
+
+/** POST /calendar/google/start -> { url } of the Google sign-in page. */
+const startGoogle = async (req, res) => {
+  if (!gcal.ready()) return ApiResponse.error(res, 'Sign in with Google is not set up on the server yet. Use the secret address for now, or ask the platform admin.', 400);
+  return ApiResponse.success(res, { url: gcal.loginUrl(redirectUri(), makeState(req.cal.me.id, req.cal.ownerId)) });
+};
+
+const backToApp = (res, params) => res.redirect(302, `${config.appUrl}/?${new URLSearchParams({ tab: 'calendar', ...params }).toString()}`);
+
+/** Public: Google sends the person back here after "Allow". */
+const googleCallback = async (req, res) => {
+  const st = readState(req.query.state);
+  if (!st) return backToApp(res, { gcal: 'error', msg: 'The connection link expired. Please press Sign in with Google again.' });
+  if (req.query.error || !req.query.code) {
+    return backToApp(res, { gcal: 'error', msg: req.query.error === 'access_denied' ? 'Google sign-in was cancelled.' : str(String(req.query.error || 'Google sign-in failed.'), 200) });
+  }
+  const user = userOf(st.u);
+  if (!user || user.is_active === false) return backToApp(res, { gcal: 'error', msg: 'Your CRM login was not found.' });
+  try {
+    const tokens = await gcal.exchangeCode(String(req.query.code), redirectUri());
+    const email = await gcal.emailOf(tokens.access_token);
+    const now = new Date().toISOString();
+    const old = feedOf(user.id);
+    // Switching Google accounts: the CRM-made events stay in the old account
+    const sameAccount = old && old.provider === 'google_oauth' && old.google_email === email;
+    const rec = save({
+      id: old ? old.id : `calfeed_${user.id}`,
+      kind: 'cal_feed', owner_id: st.o, user_id: user.id,
+      provider: 'google_oauth', label: 'Google Calendar', google_email: email,
+      token_enc: encryptSecret(tokens.refresh_token),
+      push: { ...DEFAULT_PUSH, ...((old && old.push) || {}) },
+      push_map: sameAccount ? (old.push_map || {}) : {},
+      events: [], last_sync: null, last_try: null, last_error: '',
+      created_at: now,
+    });
+    await syncGoogle(rec);
+    const fresh = feedOf(user.id);
+    if (fresh && fresh.last_error) return backToApp(res, { gcal: 'error', msg: fresh.last_error.slice(0, 200) });
+    return backToApp(res, { gcal: 'connected', n: String((fresh && fresh.events && fresh.events.length) || 0) });
+  } catch (err) {
+    return backToApp(res, { gcal: 'error', msg: str(err.message, 200) });
+  }
+};
+
+/** PUT /calendar/feed/settings { push: { entries, tasks, followups, leads } } */
+const updateFeedSettings = async (req, res) => {
+  const feed = feedOf(req.cal.me.id);
+  if (!feed || feed.provider !== 'google_oauth') return ApiResponse.error(res, 'Sign in with Google first.', 400);
+  const p = (req.body && req.body.push) || {};
+  const push = { ...DEFAULT_PUSH, ...(feed.push || {}) };
+  for (const k of Object.keys(DEFAULT_PUSH)) if (typeof p[k] === 'boolean') push[k] = p[k];
+  const rec = save({ ...feed, push });
+  pushSoon(req.cal.me.id, 500);
+  return ApiResponse.success(res, feedStatus(rec), 'Saved. Google Calendar will be updated in a moment.');
 };
 
 /* ------------------------------------------------------------------ */
@@ -496,9 +764,21 @@ const refreshAll = async (now = Date.now()) => {
   let done = 0;
   for (const feed of feeds) {
     // A removed staff login takes its connected calendar with it
-    if (dataStore.users.length && !dataStore.users.some((u) => u.id === feed.user_id)) { remove(feed.id); continue; }
+    if (dataStore.users.length && !dataStore.users.some((u) => u.id === feed.user_id)) {
+      if (feed.provider === 'google_oauth') gcal.revoke(decryptSecret(feed.token_enc)).catch(() => {});
+      remove(feed.id);
+      continue;
+    }
+    if (syncing.has(feed.id)) continue;
     const last = Date.parse(feed.last_try || feed.last_sync || 0) || 0;
-    if (now - last < FEED_REFRESH_MS - 30000 || syncing.has(feed.id)) continue;
+    if (now - last < FEED_REFRESH_MS - 30000) {
+      // Between reads, two-way calendars still send CRM changes (task done, follow-up moved…)
+      if (feed.provider === 'google_oauth' && !feed.last_error) {
+        syncing.add(feed.id);
+        try { await pushGoogle(feed, now); } catch (e) { const f = feedOf(feed.user_id); if (f) save({ ...f, last_error: e.message }); } finally { syncing.delete(feed.id); }
+      }
+      continue;
+    }
     syncing.add(feed.id);
     try { await syncFeed(feed, now); done += 1; } finally { syncing.delete(feed.id); }
   }
@@ -522,7 +802,10 @@ module.exports = {
   connectFeed,
   syncNow,
   disconnectFeed,
+  startGoogle,
+  googleCallback,
+  updateFeedSettings,
   startCalendarSync,
   // for tests
-  _internal: { checkFeedUrl, buildItems, normTime, dayOf, refreshAll, fetchFeed },
+  _internal: { checkFeedUrl, buildItems, normTime, dayOf, refreshAll, fetchFeed, pushGoogle, desiredPushes, makeState },
 };

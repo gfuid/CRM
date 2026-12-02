@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowRight, CalendarDays, Check, Copy, Settings, Plus, Lock, X, Monitor, Smartphone } from 'lucide-react';
+import { ArrowRight, ArrowLeftRight, CalendarDays, Check, Copy, Settings, Plus, Lock, X, Monitor, Smartphone } from 'lucide-react';
 
 /*
  * Help pieces for the Calendar page:
@@ -30,7 +30,8 @@ const Ring = ({ className = '' }) => <span className={`absolute rounded-lg ring-
 /* One-way picture                                                     */
 /* ------------------------------------------------------------------ */
 
-export function CalendarFlow({ compact = false }) {
+export function CalendarFlow({ compact = false, twoWay = false, oauthAvailable = false }) {
+  const both = twoWay;
   return (
     <div className={`grid ${compact ? 'gap-2' : 'gap-3'} text-[11px] text-slate-600 dark:text-slate-300`} data-cal-flow>
       <div className="flex items-stretch gap-2">
@@ -39,17 +40,23 @@ export function CalendarFlow({ compact = false }) {
           <div className="mt-0.5">Events you add in Google (on phone or computer)</div>
         </div>
         <div className="flex flex-col items-center justify-center px-1 text-emerald-700 dark:text-emerald-300 shrink-0">
-          <ArrowRight size={20} />
-          <span className="text-[9.5px] font-semibold whitespace-nowrap">every 15 min</span>
+          {both ? <ArrowLeftRight size={20} /> : <ArrowRight size={20} />}
+          <span className="text-[9.5px] font-semibold whitespace-nowrap">{both ? 'both ways' : 'every 15 min'}</span>
         </div>
         <div className="flex-1 rounded-xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/10 p-2.5">
           <div className="flex items-center gap-1.5 font-semibold text-emerald-800 dark:text-emerald-200"><CalendarDays size={13} /> CRM Calendar</div>
-          <div className="mt-0.5">Shows them next to your tasks and follow-ups</div>
+          <div className="mt-0.5">Your tasks, follow-ups, lead calls and entries</div>
         </div>
       </div>
       <ul className="space-y-1">
-        <li className="flex gap-1.5"><Check size={13} className="text-emerald-600 shrink-0 mt-px" /><span><b>Google → CRM works.</b> Add a meeting in Google Calendar and it shows up here by itself.</span></li>
-        <li className="flex gap-1.5"><X size={13} className="text-rose-500 shrink-0 mt-px" /><span><b>CRM → Google does not.</b> Entries you add in the CRM stay in the CRM. The CRM can only read your Google Calendar, never change or add to it.</span></li>
+        <li className="flex gap-1.5"><Check size={13} className="text-emerald-600 shrink-0 mt-px" /><span><b>Google → CRM.</b> Add a meeting in Google Calendar and it shows up here by itself.</span></li>
+        {both ? (
+          <li className="flex gap-1.5"><Check size={13} className="text-emerald-600 shrink-0 mt-px" /><span><b>CRM → Google.</b> Your CRM tasks, follow-ups, lead calls and entries are added to your Google Calendar (you choose which), so your phone reminds you. Your own Google events are never changed.</span></li>
+        ) : oauthAvailable ? (
+          <li className="flex gap-1.5"><Check size={13} className="text-emerald-600 shrink-0 mt-px" /><span><b>CRM → Google</b> only with <b>Sign in with Google</b>: then your CRM tasks, follow-ups and entries also go to your Google Calendar. With the secret address, CRM entries stay in the CRM.</span></li>
+        ) : (
+          <li className="flex gap-1.5"><X size={13} className="text-rose-500 shrink-0 mt-px" /><span><b>CRM → Google does not.</b> Entries you add in the CRM stay in the CRM. The CRM can only read your Google Calendar, never change or add to it.</span></li>
+        )}
         <li className="flex gap-1.5"><Check size={13} className="text-emerald-600 shrink-0 mt-px" /><span>No Google Calendar? No problem: use <b>+ Add entry</b> here. Your tasks and follow-ups show here anyway.</span></li>
         <li className="flex gap-1.5"><AlertDot /><span>In Google, add things as an <b>Event</b>. Google “Tasks” (the ones with a tick box) are not shared by Google, so they do not come here.</span></li>
       </ul>

@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/oauth/google/callback",
+      "destination": "https://crm-ep4i.onrender.com/api/v1/calendar/google/callback"
+    },
+    {
       "source": "/privacy",
       "destination": "/privacy.html"
     },

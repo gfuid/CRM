@@ -1,0 +1,212 @@
+/**
+ * Tests: two-way Google Calendar ("Sign in with Google"). Google is replaced by an in-memory fake (fetch is intercepted).
+ *   node src/scripts/google-calendar-test.js
+ */
+process.env.NODE_ENV = 'test';
+process.env.MONGODB_URI = '';
+process.env.ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'SuperAdm1n!';
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'gcal_test_secret';
+process.env.CALENDAR_SYNC_DISABLED = 'true';
+process.env.APP_URL = 'https://crm.example.test';
+process.env.API_PUBLIC_URL = 'https://api.example.test';
+const G = 'https://fake-google.test';
+process.env.GOOGLE_OAUTH_DIALOG = `${G}/auth`;
+process.env.GOOGLE_TOKEN_URL = `${G}/token`;
+process.env.GOOGLE_CAL_API = `${G}/cal`;
+process.env.GOOGLE_USERINFO_URL = `${G}/userinfo`;
+process.env.GOOGLE_REVOKE_URL = `${G}/revoke`;
+delete process.env.GOOGLE_CLIENT_ID;
+delete process.env.GOOGLE_CLIENT_SECRET;
+
+const http = require('http');
+const results = [];
+const rec = (id, who, scenario, expected, actual, pass) => results.push({ id, who, scenario, expected, actual: String(actual), result: pass ? 'PASS' : 'FAIL' });
+const u = Date.now();
+const { todayISO } = require('../utils/access');
+const today = todayISO();
+const shift = (n) => new Date(Date.parse(`${today}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+
+// ---------------- Fake Google ----------------
+const REFRESH = `1//refresh-${u}-secret`;
+const google = {
+  events: new Map(), // id -> event
+  nextId: 1,
+  revoked: [],
+  tokenMode: 'ok', // ok | invalid_grant | no_scope
+  calls: [],
+};
+const addUserEvent = (summary, startIso, endIso, extra = {}) => {
+  const id = `ev${google.nextId++}`;
+  google.events.set(id, { id, status: 'confirmed', summary, start: { dateTime: startIso }, end: { dateTime: endIso }, ...extra });
+  return id;
+};
+const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const realFetch = global.fetch;
+global.fetch = async (url, opts = {}) => {
+  const s = String(url);
+  if (!s.startsWith(G)) return realFetch(url, opts);
+  const method = (opts.method || 'GET').toUpperCase();
+  const path = s.slice(G.length);
+  google.calls.push(`${method} ${path.split('?')[0]}`);
+  if (path === '/token') {
+    const p = new URLSearchParams(String(opts.body));
+    if (p.get('client_id') !== 'cid.apps.googleusercontent.com' || p.get('client_secret') !== 'csecret') return json(401, { error: 'invalid_client' });
+    if (google.tokenMode === 'invalid_grant') return json(400, { error: 'invalid_grant' });
+    if (p.get('grant_type') === 'authorization_code') {
+      if (p.get('code') !== 'good-code') return json(400, { error: 'invalid_grant' });
+      if (p.get('redirect_uri') !== 'https://api.example.test/api/v1/calendar/google/callback') return json(400, { error: 'redirect_uri_mismatch' });
+      const scope = google.tokenMode === 'no_scope' ? 'openid email' : 'openid email https://www.googleapis.com/auth/calendar.events';
+      return json(200, { access_token: 'acc-1', refresh_token: REFRESH, expires_in: 3599, scope });
+    }
+    if (p.get('refresh_token') !== REFRESH) return json(400, { error: 'invalid_grant' });
+    return json(200, { access_token: 'acc-2', expires_in: 3599 });
+  }
+  if (path === '/userinfo') return json(200, { email: 'priya.sales@gmail.com' });
+  if (path === '/revoke') { google.revoked.push(new URLSearchParams(String(opts.body)).get('token')); return json(200, {}); }
+  const auth = (opts.headers && (opts.headers.Authorization || opts.headers.authorization)) || '';
+  if (!/^Bearer acc-/.test(auth)) return json(401, { error: { message: 'Invalid Credentials' } });
+  if (path.startsWith('/cal/calendars/primary/events')) {
+    const id = decodeURIComponent((path.split('?')[0].split('/events/')[1]) || '');
+    if (method === 'GET' && !id) {
+      const q = new URLSearchParams(path.split('?')[1] || '');
+      const from = Date.parse(q.get('timeMin')); const to = Date.parse(q.get('timeMax'));
+      const items = [...google.events.values()].filter((e) => {
+        const st = Date.parse(e.start.dateTime || `${e.start.date}T00:00:00Z`);
+        return st >= from && st < to;
+      });
+      return json(200, { items });
+    }
+    if (method === 'POST') {
+      const body = JSON.parse(opts.body);
+      const ev = { id: `crm${google.nextId++}`, status: 'confirmed', ...body };
+      google.events.set(ev.id, ev);
+      return json(200, ev);
+    }
+    if (!google.events.has(id)) return json(404, { error: { message: 'Not Found' } });
+    if (method === 'PATCH') { const ev = { ...google.events.get(id), ...JSON.parse(opts.body) }; google.events.set(id, ev); return json(200, ev); }
+    if (method === 'DELETE') { google.events.delete(id); return new Response(null, { status: 204 }); }
+  }
+  return json(404, { error: { message: 'unknown fake path' } });
+};
+const crmEvents = () => [...google.events.values()].filter((e) => e.extendedProperties && e.extendedProperties.private && e.extendedProperties.private.ttcrm);
+const byKey = (prefix) => crmEvents().find((e) => String(e.extendedProperties.private.crm_key).startsWith(prefix));
+
+(async () => {
+  const app = require('../app');
+  const { dataStore } = require('../repositories/dataStore');
+  const calCtl = require('../controllers/calendar.controller');
+  const server = http.createServer(app);
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const BASE = `http://127.0.0.1:${server.address().port}/api/v1`;
+  const call = async (method, path, token, body) => {
+    const res = await realFetch(BASE + path, { method, redirect: 'manual', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    let data = null; try { data = await res.json(); } catch {}
+    return { status: res.status, data, location: res.headers.get('location') || '' };
+  };
+  const reg = (await call('POST', '/auth/register', null, { name: 'Ravi', email: `ravi${u}@t.com`, password: 'Owner123', company_name: 'Ravi Exports' })).data.data;
+  const A = reg.token;
+  const s1 = (await call('POST', '/admin/users', A, { name: 'Priya', email: `priya${u}@t.com`, password: 'Staff123' })).data.data;
+  const s2 = (await call('POST', '/admin/users', A, { name: 'Mohan', email: `mohan${u}@t.com`, password: 'Staff123' })).data.data;
+  for (const s of [s1, s2]) await call('PATCH', `/admin/users/${s.id}`, A, { permissions: { view_tasks: true, view_followup: true, view_leads: true } });
+  const S1 = (await call('POST', '/auth/login', null, { email: `priya${u}@t.com`, password: 'Staff123' })).data.data.token;
+  const S2 = (await call('POST', '/auth/login', null, { email: `mohan${u}@t.com`, password: 'Staff123' })).data.data.token;
+
+  // 1. Not set up on the server
+  const st0 = await call('GET', '/calendar/feed', S1);
+  const start0 = await call('POST', '/calendar/google/start', S1);
+  rec('GC-01', 'Staff', 'Without Google keys on the server the button is hidden and start is refused', 'oauth_available=false / 400', `${st0.data?.data?.oauth_available} / ${start0.status}`, st0.data.data.oauth_available === false && start0.status === 400);
+
+  process.env.GOOGLE_CLIENT_ID = 'cid.apps.googleusercontent.com';
+  process.env.GOOGLE_CLIENT_SECRET = 'csecret';
+  const start = await call('POST', '/calendar/google/start', S1);
+  const url = new URL(start.data.data.url);
+  const q = url.searchParams;
+  rec('GC-02', 'Staff', 'Sign in with Google opens Google with offline access, calendar.events scope and the API callback', 'scope + offline + consent + redirect', `${q.get('scope')} | ${q.get('access_type')} | ${q.get('prompt')} | ${q.get('redirect_uri')}`,
+    url.origin + url.pathname === `${G}/auth` && q.get('client_id') === 'cid.apps.googleusercontent.com' && q.get('scope').includes('https://www.googleapis.com/auth/calendar.events') && q.get('access_type') === 'offline' && q.get('prompt') === 'consent' && q.get('redirect_uri') === 'https://api.example.test/api/v1/calendar/google/callback' && q.get('state'));
+  const state = q.get('state');
+
+  const badState = await call('GET', `/calendar/google/callback?state=${encodeURIComponent(state.slice(0, -3) + 'abc')}&code=good-code`);
+  const denied = await call('GET', `/calendar/google/callback?state=${encodeURIComponent(state)}&error=access_denied`);
+  google.tokenMode = 'no_scope';
+  const noScope = await call('GET', `/calendar/google/callback?state=${encodeURIComponent(state)}&code=good-code`);
+  google.tokenMode = 'ok';
+  rec('GC-03', 'Server', 'A forged state, a cancelled sign-in, or calendar access not ticked all return to the CRM with an error and save nothing', '302 gcal=error x3, no feed', `${badState.status} ${new URL(badState.location).searchParams.get('gcal')} / ${new URL(denied.location).searchParams.get('msg')} / ${new URL(noScope.location).searchParams.get('msg')}`,
+    [badState, denied, noScope].every((r) => r.status === 302 && r.location.startsWith('https://crm.example.test/?') && new URL(r.location).searchParams.get('gcal') === 'error' && new URL(r.location).searchParams.get('tab') === 'calendar')
+    && /cancelled/.test(new URL(denied.location).searchParams.get('msg')) && /not allowed/.test(new URL(noScope.location).searchParams.get('msg')) && !dataStore.waRecords.some((r) => r.kind === 'cal_feed' && r.user_id === s1.id));
+
+  // Work in the CRM before connecting, and the person's own Google events
+  const task = (await call('POST', '/tasks', A, { title: 'Book container', assigned_to: s1.id, due_date: shift(1), deadline_time: '15:00' })).data.data;
+  const entry = (await call('POST', '/calendar/events', S1, { title: 'Visit cold store', date: shift(2), start_time: '11:00', end_time: '12:00', location: 'Kochi' })).data.data;
+  const trip = (await call('POST', '/calendar/events', S1, { title: 'Gulfood', date: shift(4), end_date: shift(6), all_day: true })).data.data;
+  const fu = (await call('POST', '/followup', A, { client_name: 'Lagos Agro', scheduled_date: shift(1), scheduled_time: '4:30 PM', assigned_to: s1.id })).data.data;
+  addUserEvent('Dentist', new Date(`${shift(1)}T10:00:00+05:30`).toISOString(), new Date(`${shift(1)}T11:00:00+05:30`).toISOString());
+  addUserEvent('Old CRM copy', new Date(`${shift(1)}T09:00:00+05:30`).toISOString(), new Date(`${shift(1)}T09:30:00+05:30`).toISOString(), { extendedProperties: { private: { ttcrm: '1', crm_key: 'task:old' } } });
+
+  const ok = await call('GET', `/calendar/google/callback?state=${encodeURIComponent(state)}&code=good-code`);
+  const feed = dataStore.waRecords.find((r) => r.kind === 'cal_feed' && r.user_id === s1.id);
+  rec('GC-04', 'Staff', 'After "Allow": back to the calendar, connected as their Gmail, refresh token stored only encrypted', 'gcal=connected, google_oauth, encrypted', `${new URL(ok.location).searchParams.get('gcal')} ${feed && feed.provider} ${feed && feed.google_email} leaked=${JSON.stringify(feed || {}).includes(REFRESH)}`,
+    ok.status === 302 && new URL(ok.location).searchParams.get('gcal') === 'connected' && feed && feed.provider === 'google_oauth' && feed.google_email === 'priya.sales@gmail.com' && String(feed.token_enc).startsWith('enc:') && !JSON.stringify(feed).includes(REFRESH));
+  const tEv = byKey(`task:${task.id}`);
+  const eEv = byKey(`event:${entry.id}`);
+  const tripEv = byKey(`event:${trip.id}`);
+  const fuEv = byKey(`fu:${fu.id}`);
+  rec('GC-05', 'Server', 'CRM task, follow-up and entries are added to Google with the right India times; the trip is all-day', 'Task 15:00-15:30, entry 11-12, follow-up 16:30, trip 3 days',
+    `${tEv && `${tEv.summary} ${tEv.start.dateTime}-${tEv.end.dateTime}`} | ${eEv && eEv.start.dateTime} | ${fuEv && fuEv.start.dateTime} | ${tripEv && `${tripEv.start.date}..${tripEv.end.date}`}`,
+    tEv && tEv.summary === 'Task: Book container' && Date.parse(tEv.start.dateTime) === Date.parse(`${shift(1)}T15:00:00+05:30`) && Date.parse(tEv.end.dateTime) === Date.parse(`${shift(1)}T15:30:00+05:30`)
+    && eEv && Date.parse(eEv.start.dateTime) === Date.parse(`${shift(2)}T11:00:00+05:30`) && Date.parse(eEv.end.dateTime) === Date.parse(`${shift(2)}T12:00:00+05:30`) && eEv.location === 'Kochi'
+    && fuEv && Date.parse(fuEv.start.dateTime) === Date.parse(`${shift(1)}T16:30:00+05:30`)
+    && tripEv && tripEv.start.date === shift(4) && tripEv.end.date === shift(7) && /crm\.example\.test/.test(tEv.description));
+  const cal = (await call('GET', `/calendar?from=${shift(-1)}&to=${shift(10)}`, S1)).data.data;
+  const gItems = cal.items.filter((i) => i.source === 'google');
+  rec('GC-06', 'Staff', 'The CRM shows the person\'s own Google events but not its own copies (no doubles)', 'Dentist only', gItems.map((i) => i.title).join(','), gItems.length === 1 && gItems[0].title === 'Dentist' && gItems[0].time === '10:00' && cal.feeds[s1.id].two_way === true);
+
+  // 2. Changes flow to Google
+  const callsBefore = google.calls.length;
+  const nothing = await calCtl._internal.pushGoogle(dataStore.waRecords.find((r) => r.kind === 'cal_feed' && r.user_id === s1.id));
+  rec('GC-07', 'Server', 'Nothing changed: no calls to Google at all', '0 calls', `${nothing} ${google.calls.length - callsBefore}`, nothing === 0 && google.calls.length === callsBefore);
+  await call('PUT', `/calendar/events/${entry.id}`, S1, { start_time: '14:00', end_time: '15:00' });
+  await call('PATCH', `/tasks/${task.id}`, S1, { status: 'Completed', completion_notes: 'done' });
+  await call('DELETE', `/calendar/events/${trip.id}`, S1);
+  const made = await calCtl._internal.pushGoogle(dataStore.waRecords.find((r) => r.kind === 'cal_feed' && r.user_id === s1.id));
+  const eEv2 = google.events.get(eEv.id);
+  rec('GC-08', 'Staff', 'Moved entry is changed in Google (same event); completed task and deleted entry are removed from Google', '3 calls, 14:00, task + trip gone',
+    `${made} ${eEv2 && eEv2.start.dateTime} task=${Boolean(byKey(`task:${task.id}`))} trip=${Boolean(byKey(`event:${trip.id}`))}`,
+    made === 3 && eEv2 && Date.parse(eEv2.start.dateTime) === Date.parse(`${shift(2)}T14:00:00+05:30`) && !byKey(`task:${task.id}`) && !byKey(`event:${trip.id}`));
+  google.events.delete(eEv.id); // the person deleted the CRM copy in Google
+  await call('PUT', `/calendar/events/${entry.id}`, S1, { title: 'Visit cold store (2 trucks)' });
+  await calCtl._internal.pushGoogle(dataStore.waRecords.find((r) => r.kind === 'cal_feed' && r.user_id === s1.id));
+  rec('GC-09', 'Server', 'If the copy was deleted in Google and the entry changes, it is added again', 'present with new title', byKey(`event:${entry.id}`)?.summary, byKey(`event:${entry.id}`)?.summary === 'Visit cold store (2 trucks)');
+  const set = await call('PUT', '/calendar/feed/settings', S1, { push: { followups: false } });
+  await calCtl._internal.pushGoogle(dataStore.waRecords.find((r) => r.kind === 'cal_feed' && r.user_id === s1.id));
+  const s2Set = await call('PUT', '/calendar/feed/settings', S2, { push: { followups: false } });
+  rec('GC-10', 'Staff', 'Switching "Follow-ups" off removes them from Google; settings need a Google sign-in', '200 followups=false, follow-up gone / 400', `${set.status} ${set.data?.data?.push?.followups} ${Boolean(byKey(`fu:${fu.id}`))} / ${s2Set.status}`,
+    set.status === 200 && set.data.data.push.followups === false && !byKey(`fu:${fu.id}`) && s2Set.status === 400);
+
+  // 3. Others
+  const owner = (await call('GET', `/calendar?from=${shift(-1)}&to=${shift(10)}`, A)).data.data;
+  const mohan = (await call('GET', `/calendar?from=${shift(-1)}&to=${shift(10)}`, S2)).data.data;
+  rec('GC-11', 'Owner / other staff', 'The owner sees Priya\'s Google event; Mohan does not', 'owner Dentist / Mohan none', `${owner.items.filter((i) => i.source === 'google').map((i) => i.title)} / ${mohan.items.filter((i) => i.source === 'google').length}`,
+    owner.items.some((i) => i.source === 'google' && i.title === 'Dentist' && i.user_id === s1.id) && !mohan.items.some((i) => i.source === 'google'));
+  const ownerTask = (await call('POST', '/tasks', A, { title: 'Owner own task', assigned_to: reg.user.id, due_date: shift(1), deadline_time: '10:00' })).data.data;
+  await calCtl._internal.pushGoogle(dataStore.waRecords.find((r) => r.kind === 'cal_feed' && r.user_id === s1.id));
+  rec('GC-12', 'Server', 'Only the connected person\'s own items go to their Google (not the owner\'s or others\')', 'no owner task in Priya\'s Google', Boolean(byKey(`task:${ownerTask.id}`)), !byKey(`task:${ownerTask.id}`));
+
+  // 4. Access removed in Google, then disconnect
+  google.tokenMode = 'invalid_grant';
+  const sync = await call('POST', '/calendar/feed/sync', S1);
+  google.tokenMode = 'ok';
+  rec('GC-13', 'Staff', 'If access was removed in Google, refresh shows "connect again"', '502 + connect again', `${sync.status} ${sync.data?.message}`, sync.status === 502 && /connect Google Calendar again/i.test(sync.data.message));
+  const resync = await call('POST', '/calendar/feed/sync', S1);
+  const left = crmEvents().length;
+  const off = await call('DELETE', '/calendar/feed', S1);
+  rec('GC-14', 'Staff', 'Disconnect removes the CRM copies from Google, gives the Google access back and deletes the saved link', `200, ${left} removed, revoked, no feed`, `${resync.status} ${off.status} left=${crmEvents().filter((e) => e.extendedProperties.private.crm_key !== 'task:old').length} revoked=${google.revoked.includes(REFRESH)} feed=${dataStore.waRecords.some((r) => r.kind === 'cal_feed' && r.user_id === s1.id)}`,
+    resync.status === 200 && off.status === 200 && crmEvents().filter((e) => e.extendedProperties.private.crm_key !== 'task:old').length === 0 && google.revoked.includes(REFRESH) && !dataStore.waRecords.some((r) => r.kind === 'cal_feed' && r.user_id === s1.id) && google.events.has('ev1'));
+  rec('GC-15', 'Server', 'The person\'s own Google events are never touched', 'Dentist still there', google.events.get('ev1')?.summary, google.events.get('ev1')?.summary === 'Dentist');
+
+  server.close();
+  const failed = results.filter((r) => r.result === 'FAIL');
+  console.table(results.map((r) => ({ ...r, scenario: r.scenario.slice(0, 70), actual: r.actual.slice(0, 90) })));
+  for (const f of failed) console.log('FAILED', f.id, f.actual);
+  console.log(`GOOGLE CALENDAR: ${results.length - failed.length} PASSED | ${failed.length} FAILED | TOTAL: ${results.length}`);
+  process.exit(failed.length ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

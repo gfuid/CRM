@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ChevronLeft, ChevronRight, CalendarDays, Plus, Loader2, X, Trash2, Save, RefreshCw, Link2, Unlink, ListTodo, CalendarClock,
-  Phone, StickyNote, MapPin, Users, AlertCircle, CheckCircle2, ExternalLink, Eye, EyeOff, FileDown, Info,
+  Phone, StickyNote, MapPin, Users, AlertCircle, CheckCircle2, ExternalLink, Eye, EyeOff, FileDown, Info, Check,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -189,6 +189,55 @@ function EntryForm({ initial, members, isOwner, me, onClose, onSaved }) {
 /* Connect my Google calendar                                          */
 /* ------------------------------------------------------------------ */
 
+const PUSH_OPTIONS = [
+  { key: 'entries', label: 'Calendar entries', hint: 'Meetings, visits, leave you add here' },
+  { key: 'tasks', label: 'Tasks', hint: 'Open tasks with their deadline' },
+  { key: 'followups', label: 'Follow-ups', hint: 'From the Follow up page' },
+  { key: 'leads', label: 'Lead calls', hint: 'Next follow-up date of your leads' },
+];
+
+function GoogleLogo({ size = 16 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true">
+      <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34.1 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z" />
+      <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34.1 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z" />
+      <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z" />
+      <path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z" />
+    </svg>
+  );
+}
+
+function SecretAddressForm({ busy, url, setUrl, show, setShow, onSubmit }) {
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); onSubmit(); }} className="space-y-2 rounded-xl border-2 border-emerald-200 dark:border-emerald-500/30 p-3">
+      <label className={label} htmlFor="cal-feed-url">Paste the secret address here</label>
+      <div className="flex gap-2">
+        <div className="relative flex-1">
+          <input id="cal-feed-url" type={show ? 'text' : 'password'} autoComplete="off" spellCheck={false} className={`${input} pr-8`} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://calendar.google.com/calendar/ical/…/private-…/basic.ics" required />
+          <button type="button" onClick={() => setShow((s) => !s)} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer" aria-label={show ? 'Hide address' : 'Show address'}>{show ? <EyeOff size={13} /> : <Eye size={13} />}</button>
+        </div>
+        <button type="submit" className={primary} disabled={Boolean(busy) || !url.trim()}>{busy === 'connect' ? <Loader2 size={14} className="animate-spin" /> : <Link2 size={14} />} Connect</button>
+      </div>
+      <p className="text-[11px] text-slate-500">Outlook works too: Outlook on the web → Settings → Calendar → Shared calendars → Publish a calendar → copy the <b>ICS</b> link.</p>
+    </form>
+  );
+}
+
+function SecretAddressSteps({ connected }) {
+  return (
+    <div>
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <div className="font-semibold text-slate-800 dark:text-slate-100">{connected ? 'Connect a different calendar' : 'Step by step (about 2 minutes, once, on a computer)'}</div>
+        <a className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300 font-semibold hover:underline" href={CALENDAR_GUIDE_PDF} target="_blank" rel="noreferrer" data-cal-pdf><FileDown size={13} /> PDF guide</a>
+      </div>
+      <GoogleSetupSteps columns={2} />
+      <p className="mt-2">
+        Shortcut: <a className="text-emerald-700 dark:text-emerald-300 underline" href="https://calendar.google.com/calendar/r/settings" target="_blank" rel="noreferrer">open Google Calendar settings <ExternalLink size={11} className="inline" /></a> (opens in a new tab, then do steps 2 to 4).
+      </p>
+    </div>
+  );
+}
+
 function GoogleConnect({ isOwner, onClose, onChanged }) {
   const [status, setStatus] = useState(null);
   const [url, setUrl] = useState('');
@@ -214,6 +263,28 @@ function GoogleConnect({ isOwner, onClose, onChanged }) {
       setBusy('');
     }
   };
+  const signIn = async () => {
+    setBusy('google'); setMsg(null);
+    try {
+      const r = await cal('/google/start', 'POST');
+      window.location.assign(r.data.url);
+    } catch (e) {
+      setMsg({ type: 'error', text: e.message });
+      setBusy('');
+    }
+  };
+  const setPush = (key, value) => run(`push-${key}`, () => cal('/feed/settings', 'PUT', { push: { [key]: value } }));
+  const disconnect = () => {
+    const twoWay = status && status.two_way;
+    const text = twoWay
+      ? 'Disconnect Google Calendar?\n\nThe CRM items it added to your Google Calendar will be removed from Google, and your Google events will be removed from the CRM. Your own Google events are not touched.'
+      : 'Disconnect your Google Calendar? Its events will be removed from the CRM.';
+    if (window.confirm(text)) run('off', () => cal('/feed', 'DELETE'));
+  };
+
+  const oauth = Boolean(status && status.oauth_available);
+  const twoWay = Boolean(status && status.connected && status.two_way);
+  const secretForm = <SecretAddressForm busy={busy} url={url} setUrl={setUrl} show={show} setShow={setShow} onSubmit={() => run('connect', () => cal('/feed', 'POST', { url }))} />;
 
   return (
     <Modal title="Connect my Google Calendar" onClose={onClose} wide>
@@ -222,64 +293,98 @@ function GoogleConnect({ isOwner, onClose, onChanged }) {
         {!status ? (
           <div className="flex items-center gap-2 text-slate-500"><Loader2 size={14} className="animate-spin" /> Loading…</div>
         ) : status.connected ? (
-          <div className="rounded-xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/60 dark:bg-emerald-500/10 p-4 space-y-2">
-            <div className="flex items-center gap-2 font-semibold text-emerald-800 dark:text-emerald-200"><CheckCircle2 size={15} /> {status.label || 'Google Calendar'} is connected</div>
-            <div>{status.events} event{status.events === 1 ? '' : 's'} saved (last 2 months and next 6 months). Last refreshed {ago(status.last_sync)}. It refreshes by itself every 15 minutes.</div>
+          <div className="rounded-xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/60 dark:bg-emerald-500/10 p-4 space-y-2" data-cal-connected>
+            <div className="flex items-center gap-2 font-semibold text-emerald-800 dark:text-emerald-200">
+              {twoWay ? <GoogleLogo size={15} /> : <CheckCircle2 size={15} />}
+              {twoWay ? <>Connected to Google as {status.google_email || 'your Google account'} · both ways</> : <>{status.label || 'Google Calendar'} is connected · read only</>}
+            </div>
+            <div>
+              {status.events} Google event{status.events === 1 ? '' : 's'} shown in the CRM. Last refreshed {ago(status.last_sync)}.
+              {twoWay ? ` ${status.pushed || 0} CRM item${status.pushed === 1 ? ' is' : 's are'} in your Google Calendar.` : ' It refreshes by itself every 15 minutes.'}
+            </div>
             {status.last_error && <Notice type="error">Last refresh failed: {status.last_error}</Notice>}
+            {twoWay && (
+              <div className="rounded-lg bg-white dark:bg-slate-900 border border-emerald-100 dark:border-emerald-500/20 p-3" data-cal-push>
+                <div className="font-semibold text-slate-800 dark:text-slate-100 mb-1.5">Send to my Google Calendar</div>
+                <div className="grid sm:grid-cols-2 gap-1.5">
+                  {PUSH_OPTIONS.map((o) => {
+                    const on = status.push ? status.push[o.key] !== false : true;
+                    return (
+                      <label key={o.key} className="flex items-start gap-2 cursor-pointer select-none">
+                        <input type="checkbox" className="accent-emerald-600 mt-0.5" checked={on} disabled={Boolean(busy)} onChange={(e) => setPush(o.key, e.target.checked)} />
+                        <span><span className="font-medium text-slate-800 dark:text-slate-100">{o.label}</span><span className="block text-[11px] text-slate-500">{o.hint}</span></span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <p className="mt-2 text-[11px] text-slate-500">They show in Google with “From Travel-Trade CRM”. Changes in the CRM update them within a few minutes; a finished task or deleted entry is removed. Change them in the CRM, not in Google.</p>
+              </div>
+            )}
             <div className="flex flex-wrap gap-2 pt-1">
               <button className={secondary} disabled={Boolean(busy)} onClick={() => run('sync', () => cal('/feed/sync', 'POST'))}>{busy === 'sync' ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />} Refresh now</button>
-              <button className={`${secondary} !text-rose-600`} disabled={Boolean(busy)} onClick={() => { if (window.confirm('Disconnect your Google Calendar? Its events will be removed from the CRM.')) run('off', () => cal('/feed', 'DELETE')); }}>{busy === 'off' ? <Loader2 size={14} className="animate-spin" /> : <Unlink size={14} />} Disconnect</button>
+              <button className={`${secondary} !text-rose-600`} disabled={Boolean(busy)} onClick={disconnect}>{busy === 'off' ? <Loader2 size={14} className="animate-spin" /> : <Unlink size={14} />} Disconnect</button>
+              {!twoWay && oauth && <button className={primary} disabled={Boolean(busy)} onClick={signIn}><GoogleLogo size={14} /> Switch to Sign in with Google (both ways)</button>}
             </div>
           </div>
         ) : null}
 
-        {!status?.connected && (
+        {status && !twoWay && (
           <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3">
             <div className="font-semibold text-slate-800 dark:text-slate-100 mb-2">How it works</div>
-            <CalendarFlow compact />
+            <CalendarFlow compact oauthAvailable={oauth} />
           </div>
         )}
 
-        <div>
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-            <div className="font-semibold text-slate-800 dark:text-slate-100">{status?.connected ? 'Connect a different calendar' : 'Step by step (about 2 minutes, once, on a computer)'}</div>
-            <a className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300 font-semibold hover:underline" href={CALENDAR_GUIDE_PDF} target="_blank" rel="noreferrer" data-cal-pdf><FileDown size={13} /> PDF guide</a>
+        {status && !status.connected && oauth && (
+          <div className="rounded-xl border-2 border-sky-200 dark:border-sky-500/30 bg-sky-50/50 dark:bg-sky-500/5 p-4 space-y-2" data-cal-oauth>
+            <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">Sign in with Google <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-200">Recommended</span></div>
+            <ul className="space-y-1">
+              <li className="flex gap-1.5"><Check size={13} className="text-emerald-600 shrink-0 mt-px" />Your Google events show here.</li>
+              <li className="flex gap-1.5"><Check size={13} className="text-emerald-600 shrink-0 mt-px" />Your CRM tasks, follow-ups and entries go to your Google Calendar, so your phone reminds you.</li>
+              <li className="flex gap-1.5"><Check size={13} className="text-emerald-600 shrink-0 mt-px" />Works on a phone too. No address to copy.</li>
+            </ul>
+            <button className={`${btn} bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 !py-2.5 !px-4 text-[13px]`} onClick={signIn} disabled={Boolean(busy)} data-cal-signin>
+              {busy === 'google' ? <Loader2 size={16} className="animate-spin" /> : <GoogleLogo size={18} />} Sign in with Google
+            </button>
+            <p className="text-[11px] text-slate-500">Google asks you to allow “See, edit, share and delete … calendars”. The CRM only reads your events and adds / changes / deletes the events it made itself. It never changes or deletes your own events.</p>
           </div>
-          <GoogleSetupSteps columns={2} />
-          <p className="mt-2">
-            Shortcut: <a className="text-emerald-700 dark:text-emerald-300 underline" href="https://calendar.google.com/calendar/r/settings" target="_blank" rel="noreferrer">open Google Calendar settings <ExternalLink size={11} className="inline" /></a> (opens in a new tab, then do steps 2 to 4).
-          </p>
-        </div>
+        )}
 
-        <form onSubmit={(e) => { e.preventDefault(); run('connect', () => cal('/feed', 'POST', { url })); }} className="space-y-2 rounded-xl border-2 border-emerald-200 dark:border-emerald-500/30 p-3">
-          <label className={label} htmlFor="cal-feed-url">Paste the secret address here</label>
-          <div className="flex gap-2">
-            <div className="relative flex-1">
-              <input id="cal-feed-url" type={show ? 'text' : 'password'} autoComplete="off" spellCheck={false} className={`${input} pr-8`} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://calendar.google.com/calendar/ical/…/private-…/basic.ics" required />
-              <button type="button" onClick={() => setShow((s) => !s)} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer" aria-label={show ? 'Hide address' : 'Show address'}>{show ? <EyeOff size={13} /> : <Eye size={13} />}</button>
-            </div>
-            <button type="submit" className={primary} disabled={Boolean(busy) || !url.trim()}>{busy === 'connect' ? <Loader2 size={14} className="animate-spin" /> : <Link2 size={14} />} Connect</button>
-          </div>
-          <p className="text-[11px] text-slate-500">Outlook works too: Outlook on the web → Settings → Calendar → Shared calendars → Publish a calendar → copy the <b>ICS</b> link.</p>
-        </form>
+        {status && !twoWay && (oauth ? (
+          <details className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 group" data-cal-secret>
+            <summary className="cursor-pointer font-semibold text-slate-800 dark:text-slate-100 list-none flex items-center justify-between">
+              Other way: secret address (read only, for work accounts that block sign-in)
+              <ChevronRight size={14} className="transition-transform group-open:rotate-90" />
+            </summary>
+            <div className="pt-3 space-y-3"><SecretAddressSteps connected={status.connected} />{secretForm}</div>
+          </details>
+        ) : (
+          <>
+            <SecretAddressSteps connected={status.connected} />
+            {secretForm}
+          </>
+        ))}
 
-        <details className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 group" data-cal-start-help>
-          <summary className="cursor-pointer font-semibold text-slate-800 dark:text-slate-100 list-none flex items-center justify-between">
-            Never used Google Calendar? Start here
-            <ChevronRight size={14} className="transition-transform group-open:rotate-90" />
-          </summary>
-          <div className="pt-2"><NoGoogleCalendarYet /></div>
-        </details>
+        {status && !status.connected && (
+          <details className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 group" data-cal-start-help>
+            <summary className="cursor-pointer font-semibold text-slate-800 dark:text-slate-100 list-none flex items-center justify-between">
+              Never used Google Calendar? Start here
+              <ChevronRight size={14} className="transition-transform group-open:rotate-90" />
+            </summary>
+            <div className="pt-2"><NoGoogleCalendarYet /></div>
+          </details>
+        )}
 
         <div className="rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-3 space-y-1">
           <div className="font-semibold text-slate-700 dark:text-slate-200">Good to know</div>
           <ul className="list-disc pl-4 space-y-0.5">
-            <li>The CRM only <b>reads</b> your Google Calendar. It never changes, adds or deletes anything there.</li>
-            <li>Entries you add in the CRM with <b>+ Add entry</b> stay in the CRM. They are not sent to Google.</li>
+            {twoWay
+              ? <li>The CRM reads your Google events and keeps its own items in your Google Calendar. It never changes or deletes your own Google events.</li>
+              : <li>With the secret address the CRM only <b>reads</b> your Google Calendar. Entries you add in the CRM stay in the CRM.</li>}
             {isOwner
               ? <li>Your staff cannot see your Google events. Only you can.</li>
               : <li>Your Google events show on <b>your</b> CRM calendar and on your company owner's team calendar. Other staff cannot see them.</li>}
-            <li>The address is saved encrypted. Anyone who has it can read your calendar, so do not share it. If it leaks, click <b>Reset</b> next to it in Google settings and connect again.</li>
+            <li>Access is saved encrypted. You can disconnect at any time here, or remove “Travel-Trade CRM” in your Google Account → Security → Third-party connections.</li>
           </ul>
         </div>
       </div>
@@ -406,6 +511,18 @@ export default function Calendar() {
     return () => { live = false; };
   }, [range.from, range.to, person, reload]);
 
+  // Back from Google sign-in: /?tab=calendar&gcal=connected|error&msg=…
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const g = q.get('gcal');
+    if (!g) return;
+    if (g === 'connected') setFlash(`Google Calendar is connected both ways. ${q.get('n') || 0} Google event${q.get('n') === '1' ? '' : 's'} found; your CRM items are being added to Google.`);
+    else setErr(`Google Calendar was not connected: ${q.get('msg') || 'please try again.'}`);
+    ['gcal', 'msg', 'n', 'tab'].forEach((k) => q.delete(k));
+    const rest = q.toString();
+    window.history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}`);
+  }, []);
+
   useEffect(() => { if (!flash) return undefined; const t = setTimeout(() => setFlash(''), 3500); return () => clearTimeout(t); }, [flash]);
 
   const members = data?.members || [];
@@ -490,7 +607,7 @@ export default function Calendar() {
             <button onClick={() => toggleHelp(false)} className="text-[11px] font-semibold text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer" aria-label="Hide how it works">Hide <X size={12} className="inline" /></button>
           </div>
           <div className="grid lg:grid-cols-[1fr_auto] gap-4 items-start">
-            <CalendarFlow />
+            <CalendarFlow twoWay={Boolean(myFeed && myFeed.two_way)} oauthAvailable={Boolean(data?.google_signin)} />
             <div className="flex lg:flex-col gap-2 lg:min-w-[190px]">
               <button className={primary} onClick={() => setModal({ type: 'google' })}><CalendarDays size={14} /> {myFeed ? 'My Google Calendar' : 'Connect Google Calendar'}</button>
               <a className={secondary} href={CALENDAR_GUIDE_PDF} target="_blank" rel="noreferrer" data-cal-pdf-page><FileDown size={14} /> Step-by-step PDF</a>
