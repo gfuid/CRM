@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Search, PlayCircle, Compass, ChevronDown, ArrowRight, Wrench, ListChecks, Info, Bot, LifeBuoy } from 'lucide-react';
+import { Search, PlayCircle, Compass, ChevronDown, ArrowRight, Wrench, ListChecks, Info, Bot, LifeBuoy, Sparkles } from 'lucide-react';
 import { HELP_SECTIONS, HELP_VIDEO_URL, HELP_VIDEO_POSTER } from '../../data/helpGuide';
 import { startTour } from './OnboardingTour';
 import HelpVideoLibrary from './HelpVideoLibrary';
 import HelpGuidesPdf from './HelpGuidesPdf';
 import { PushSwitch } from '../PushToggle';
+import { WhatsNewList } from '../WhatsNew';
 
 const go = (tab) => window.dispatchEvent(new CustomEvent('crm_navigate', { detail: { tab } }));
 
@@ -62,6 +63,15 @@ export default function HelpCenter({ isOwner, canSee = () => true, onAskAI, onNe
           </div>
         </div>
       </div>
+
+      {/* Release notes of new features */}
+      <details className="group bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4" data-help-whats-new>
+        <summary className="cursor-pointer list-none flex items-center justify-between text-sm font-bold text-slate-900 dark:text-white">
+          <span className="flex items-center gap-2"><Sparkles size={16} className="text-emerald-600" /> What’s new</span>
+          <ChevronDown size={16} className="text-slate-400 transition-transform group-open:rotate-180" />
+        </summary>
+        <div className="mt-3"><WhatsNewList isOwner={isOwner} canSee={canSee} /></div>
+      </details>
 
       {/* Search */}
       <div className="relative">

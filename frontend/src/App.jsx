@@ -17,6 +17,7 @@ import OwnerOnlyPopup from './components/OwnerOnlyPopup';
 import './index.css';
 import { reloadForNewVersion } from './staleChunk';
 import { PushBanner } from './components/PushToggle';
+import WhatsNew from './components/WhatsNew';
 
 // Performance Optimization: React Lazy Loading with Automatic Chunk-Retry
 const lazyWithRetry = (importFn) =>
@@ -401,6 +402,8 @@ function AppContent() {
 
       {/* First-login guided tour (skippable, replay from Help & Support) */}
       <OnboardingTour userId={profile?.id || user?.id} isOwner={isOwner} canSee={canSee} activeTab={activeTab} setActiveTab={setActiveTab} />
+      {/* Release notes of new features, once per person */}
+      <WhatsNew userId={profile?.id || user?.id} isOwner={isOwner} canSee={canSee} />
 
       {/* Important notices from the CRM admin (every screen size) */}
       <AnnouncementPopup userId={profile?.id || user?.id} />

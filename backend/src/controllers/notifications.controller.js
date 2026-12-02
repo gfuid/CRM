@@ -84,8 +84,41 @@ const markAllAsRead = async (req, res) => {
   return ApiResponse.success(res, null, 'All notifications marked as read');
 };
 
+/* ------------------------------------------------------------------ */
+/* "What's new" release notes (the notes themselves ship with the app:  */
+/* frontend/src/data/releases.js). The server only remembers which      */
+/* ones each person has seen, so the popup shows once on every device.  */
+/* ------------------------------------------------------------------ */
+
+const RELEASE_ID = /^[a-z0-9][a-z0-9-]{1,79}$/;
+const MAX_SEEN = 200;
+
+/** GET /notifications/releases -> { seen: [ids], joined_at } */
+const getReleaseState = async (req, res) => {
+  const stored = (dataStore.users || []).find((u) => u.id === req.user.id);
+  const seen = stored && Array.isArray(stored.releases_seen) ? stored.releases_seen : [];
+  const joined = joinedAt(req.user);
+  return ApiResponse.success(res, { seen, joined_at: joined ? new Date(joined).toISOString() : null }, 'Release notes state');
+};
+
+/** POST /notifications/releases/seen { ids: [...] } */
+const markReleasesSeen = async (req, res) => {
+  const raw = req.body && (Array.isArray(req.body.ids) ? req.body.ids : [req.body.id]);
+  const ids = (raw || []).filter((x) => typeof x === 'string' && RELEASE_ID.test(x)).slice(0, 20);
+  if (!ids.length) return ApiResponse.error(res, 'Nothing to mark as seen', 400);
+  const stored = (dataStore.users || []).find((u) => u.id === req.user.id);
+  if (!stored) return ApiResponse.error(res, 'User not found', 404);
+  const seen = new Set(Array.isArray(stored.releases_seen) ? stored.releases_seen : []);
+  ids.forEach((id) => seen.add(id));
+  stored.releases_seen = [...seen].slice(-MAX_SEEN);
+  dbSync.saveUser(stored);
+  return ApiResponse.success(res, { seen: stored.releases_seen }, 'Saved');
+};
+
 module.exports = {
   getUserNotifications,
   markAsRead,
   markAllAsRead,
+  getReleaseState,
+  markReleasesSeen,
 };

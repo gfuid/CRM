@@ -7,6 +7,8 @@ const asyncHandler = require('../utils/asyncHandler');
 router.use(authenticate);
 
 router.get('/', asyncHandler(notificationsController.getUserNotifications));
+router.get('/releases', asyncHandler(notificationsController.getReleaseState));
+router.post('/releases/seen', asyncHandler(notificationsController.markReleasesSeen));
 router.patch('/read-all', asyncHandler(notificationsController.markAllAsRead));
 router.patch('/:id/read', asyncHandler(notificationsController.markAsRead));
 
