@@ -32,7 +32,7 @@ function useFx(apiBase, getHeaders, cur) {
     setFx((f) => ({ ...f, status: 'loading' }));
     fetch(`${String(apiBase).replace(/\/admin\/?$/, '')}/shipping/fx?from=${cur.quote}&to=${cur.local}`, { headers: getHeaders() })
       .then((r) => r.json())
-      .then((r) => { if (!gone) setFx(r.success && r.data?.rate ? { rate: Number(r.data.rate), status: '', updated_at: r.data.updated_at } : { rate: 0, status: 'error', updated_at: '' }); })
+      .then((r) => { if (!gone) setFx(r.success && r.data?.rate ? { rate: Number(r.data.rate), status: '', updated_at: r.data.updated_at, live: Boolean(r.data.live) } : { rate: 0, status: 'error', updated_at: '' }); })
       .catch(() => { if (!gone) setFx({ rate: 0, status: 'error', updated_at: '' }); });
     return () => { gone = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -63,7 +63,8 @@ function Preview({ calc, apiBase, getHeaders }) {
             const unit = r.unit ? <span className="text-[10px] text-slate-500"> ({unitText(r.unit, cur)})</span> : null;
             if (r.kind === 'currency') {
               const val = Object.prototype.hasOwnProperty.call(test, r.key) ? test[r.key] : r.default;
-              const fxText = fx.status === 'loading' ? "Getting today's rate…" : fx.status === 'error' ? "Today's rate could not be loaded" : fx.rate ? `1 ${cur.quote} = ${fmt(fx.rate, 4)} ${cur.local} · today's rate` : '';
+              const fxWhen = fx.updated_at ? (fx.live ? new Date(fx.updated_at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : new Date(fx.updated_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })) : '';
+              const fxText = fx.status === 'loading' ? 'Getting the live rate…' : fx.status === 'error' ? 'The rate could not be loaded' : fx.rate ? `1 ${cur.quote} = ${fmt(fx.rate, 4)} ${cur.local} · ${fx.live ? 'live market rate' : 'daily rate'}${fxWhen ? `, ${fxWhen}` : ''}` : '';
               return (
                 <tr key={r.key} data-preview-currency={r.role || 'local'}>
                   <td className={cell}>{r.label}

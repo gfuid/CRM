@@ -9,7 +9,7 @@ const ApiResponse = require('../utils/apiResponse');
 const { dataStore, generateId, dbSync } = require('../repositories/dataStore');
 const { isOwnerUser, isSuperAdmin } = require('../utils/access');
 const { upgradeSheet, quotePerTon } = require('../utils/shippingQuote');
-const { getRates } = require('../utils/fxRates');
+const { getLiveRate } = require('../utils/fxRates');
 
 // Costs, profit and commissions (plus the fields of sheets saved before 2026-11-16)
 const MONEY_KEYS = ['price_per_kg', 'transport_per_kg', 'costs', 'profit_pct', 'commission', 'tax_pct',
@@ -170,11 +170,10 @@ const getFxRate = async (req, res) => {
   const from = String(req.query.from || 'USD').toUpperCase();
   const to = String(req.query.to || 'INR').toUpperCase();
   try {
-    const data = await getRates(from);
-    const rate = data.rates[to];
-    if (!rate) return ApiResponse.error(res, `No rate for ${from} to ${to}`, 404);
-    return ApiResponse.success(res, { from, to, rate, updated_at: data.updated_at, stale: Boolean(data.stale), source: data.source, source_url: data.source_url });
+    const data = await getLiveRate(from, to);
+    return ApiResponse.success(res, { from: data.from, to: data.to, rate: data.rate, updated_at: data.updated_at, live: data.live, stale: Boolean(data.stale), source: data.source, source_url: data.source_url });
   } catch (err) {
+    if (/No rate for/.test(err.message)) return ApiResponse.error(res, err.message, 404);
     return ApiResponse.error(res, 'Today’s rate could not be loaded. Type the rate yourself.', 503);
   }
 };

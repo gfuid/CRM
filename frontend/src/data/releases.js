@@ -14,6 +14,19 @@
  */
 export const RELEASES = [
   {
+    id: 'live-exchange-rates',
+    date: '2026-12-03',
+    roles: ['owner', 'staff'],
+    tab: 'shipping',
+    cta: 'Open the price calculator',
+    title: 'Live exchange rates in the price calculator',
+    summary: 'The calculator now uses the live market rate (like Google’s currency converter), refreshed every few minutes.',
+    points: [
+      'Next to the rate you see when it was taken, e.g. “live market rate, 4:30 pm”.',
+      'You can still type your own rate; “use live rate” brings the market rate back.',
+    ],
+  },
+  {
     id: 'calendar-google-sync',
     date: '2026-12-02',
     roles: ['owner', 'staff'],

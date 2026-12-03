@@ -3415,6 +3415,7 @@ export default function Leads() {
                       <div
                         key={prod}
                         onClick={() => toggleProduct(prod)}
+                        title={isCustom ? `${prod} (added by your company)` : prod}
                         className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 select-none ${
                           isSelected
                             ? 'bg-amber-500 text-white border-amber-500 shadow-sm'
@@ -3423,11 +3424,6 @@ export default function Leads() {
                       >
                         <span>{isSelected ? '✓' : '+'}</span>
                         <span>{prod}</span>
-                        {isCustom && (
-                          <span className="text-[10px] px-1 py-0.2 rounded bg-amber-400/30 text-amber-950 dark:text-amber-200 font-normal">
-                            custom
-                          </span>
-                        )}
                         {!isStaff && isOwner && (
                           <button
                             type="button"

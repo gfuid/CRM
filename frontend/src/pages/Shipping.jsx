@@ -166,7 +166,7 @@ function QuoteTable({ sheet, setSheet, r, canMoney }) {
             } catch { /* keep the typed rate */ }
           }}
         >
-          Use today&apos;s rate
+          Use live rate
         </button>
       </SheetRow>
 
@@ -369,13 +369,22 @@ function SheetNum({ label, value, onChange }) {
 /* Currency converter, like Google's: "1 [US Dollar]" on top, "93.51 [Indian Rupee]" below.
    Picking a currency fills today's rate; typing either amount works and sets the rate the formulas use. */
 const round4 = (n) => Math.round(n * 10000) / 10000;
+/** "live market rate, 4:24 PM" or "daily rate, 03 Dec" for the rate the server sent. */
+const rateLabel = (source, updatedAt) => {
+  const live = /live/i.test(String(source || ''));
+  if (!updatedAt) return live ? 'live market rate' : 'daily rate';
+  const d = new Date(updatedAt);
+  return live
+    ? `live market rate, ${d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}`
+    : `daily rate, ${d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}`;
+};
 const fxNote = (sheet) => {
   const c = sheet.currency || {};
   const rate = Number(c.rate) || 0;
   const base = `1 ${c.foreign || 'USD'} = ${rate ? rate.toLocaleString('en-US', { maximumFractionDigits: 4 }) : '?'} ${c.local || 'INR'}`;
-  if (c.fx_status === 'loading') return `${base} · getting today's rate…`;
-  if (c.fx_status === 'error') return `${base} · today's rate could not be loaded, type it yourself`;
-  if (c.fx_updated_at && c.fx_rate === rate) return `${base} · today's rate (${c.fx_source || 'market'}, ${new Date(c.fx_updated_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })})`;
+  if (c.fx_status === 'loading') return `${base} · getting the live rate…`;
+  if (c.fx_status === 'error') return `${base} · the rate could not be loaded, type it yourself`;
+  if (c.fx_updated_at && c.fx_rate === rate) return `${base} · ${rateLabel(c.fx_source, c.fx_updated_at)}`;
   return `${base} · your own rate`;
 };
 
@@ -604,11 +613,11 @@ function CustomCalculator({ calc }) {
                   {showRate && (
                     <tr data-custom-fx>
                       <td className={`${sheetCell} text-[11px] text-slate-500`}>
-                        {fx.status === 'loading' ? "Getting today's rate…"
-                          : fx.status === 'error' && fx.typed === '' ? "Today's rate could not be loaded. Type the rate."
+                        {fx.status === 'loading' ? "Getting the live rate…"
+                          : fx.status === 'error' && fx.typed === '' ? "The rate could not be loaded. Type the rate."
                           : fx.typed !== '' ? 'Your rate'
-                          : `Today's rate${fx.source ? ` (${fx.source}${fx.updated_at ? `, ${new Date(fx.updated_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}` : ''})` : ''}`}
-                        {fx.typed !== '' && fx.rate > 0 && <button type="button" onClick={() => setFx((f) => ({ ...f, typed: '' }))} className="ml-1 font-semibold text-emerald-700 cursor-pointer">use today&apos;s rate</button>}
+                          : `Exchange rate · ${fx.source === 'same currency' ? 'same currency' : rateLabel(fx.source, fx.updated_at)}`}
+                        {fx.typed !== '' && fx.rate > 0 && <button type="button" onClick={() => setFx((f) => ({ ...f, typed: '' }))} className="ml-1 font-semibold text-emerald-700 cursor-pointer">use live rate</button>}
                       </td>
                       <td className={sheetInputCell}>
                         <div className="flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300 pl-2">
