@@ -1,18 +1,19 @@
 /**
  * Makes frontend/public/guides/calendar-google-setup-guide.pdf (Calendar + connecting Google Calendar).
- * 1. Serves a sample .ics on :5097 (the local backend reads it instead of Google: CALENDAR_FEED_OVERRIDE)
+ * 1. Starts the fake Google (sign-in + Calendar API) on :5096 (fake-google.mjs)
  * 2. Seeds a demo company on the LOCAL backend: owner, two staff, tasks, follow-ups, calendar entries,
- *    and one staff member with a connected "Google" calendar
+ *    and one staff member connected with "Sign in with Google"
  * 3. Screenshots the CRM Calendar screens and prints tools/help-videos/guides/calendar/*.html to PDF
  *
  *   PWCORE=<playwright-core> SERVE_URL=http://localhost:5192 node tools/help-videos/make-calendar-guide.mjs
- * Needs: crm-backend-local on :5000 with CALENDAR_FEED_OVERRIDE=http://127.0.0.1:5097/sample.ics, and the built CRM on SERVE_URL.
+ * Needs: crm-backend-local on :5000 with the GOOGLE_* fake settings (see fake-google.mjs), and the built CRM on SERVE_URL.
  */
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { startFakeGoogle } from './fake-google.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PWCORE);
@@ -32,17 +33,8 @@ const ymd = (d) => d.replace(/-/g, '');
 const dow = (new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7; // 0 = Monday
 const wk = (n) => day(n - dow); // day n of this week (0 = Monday)
 
-// ---- Sample Google calendar ----
-const ics = [
-  'BEGIN:VCALENDAR', 'VERSION:2.0', 'X-WR-TIMEZONE:Asia/Kolkata',
-  'BEGIN:VEVENT', 'UID:g1', `DTSTART;TZID=Asia/Kolkata:${ymd(wk(1))}T143000`, `DTEND;TZID=Asia/Kolkata:${ymd(wk(1))}T153000`, 'SUMMARY:Zoom with Saigon Feed Mill', 'LOCATION:Zoom', 'END:VEVENT',
-  'BEGIN:VEVENT', 'UID:g2', `DTSTART;TZID=Asia/Kolkata:${ymd(wk(0))}T093000`, `DTEND;TZID=Asia/Kolkata:${ymd(wk(0))}T094500`, 'RRULE:FREQ=WEEKLY;BYDAY=MO', 'SUMMARY:Weekly sales huddle', 'END:VEVENT',
-  'BEGIN:VEVENT', 'UID:g3', `DTSTART;TZID=Asia/Kolkata:${ymd(wk(3))}T120000`, `DTEND;TZID=Asia/Kolkata:${ymd(wk(3))}T130000`, 'SUMMARY:Lunch with freight agent', 'END:VEVENT',
-  'BEGIN:VEVENT', 'UID:g4', `DTSTART;VALUE=DATE:${ymd(wk(9))}`, `DTEND;VALUE=DATE:${ymd(wk(11))}`, 'SUMMARY:Family function (leave)', 'END:VEVENT',
-  'END:VCALENDAR',
-].join('\r\n');
-const icsServer = http.createServer((req, res) => { res.writeHead(200, { 'Content-Type': 'text/calendar' }); res.end(ics); });
-await new Promise((r) => icsServer.listen(5097, '127.0.0.1', r));
+// ---- Fake Google (its sample events are dated from today) ----
+const fakeGoogle = startFakeGoogle(Number(process.env.FAKE_GOOGLE_PORT || 5096));
 
 // ---- Seed ----
 const call = async (m, p, t, b) => {
@@ -70,7 +62,14 @@ await call('POST', '/calendar/events', S2, { title: 'Bank visit for LC', date: w
 await call('POST', '/calendar/events', S2, { title: 'Buyer call – Hanoi', date: wk(4), start_time: '17:00' });
 await call('POST', '/calendar/events', T, { title: 'Gulfood trip', date: wk(14), end_date: wk(16), all_day: true });
 await call('POST', '/calendar/events', T, { title: 'Monthly review with Arjun', date: wk(4), start_time: '16:00', user_id: s2.id });
-await call('POST', '/calendar/feed', S1, { url: 'https://calendar.google.com/calendar/ical/priya.sharma%40gmail.com/private-3f9a1c0d2b7e4a6f8c1d0e2b3a4f5c6d/basic.ics' });
+// Priya: Sign in with Google (fake sign-in page -> CRM callback)
+{
+  const { url } = await call('POST', '/calendar/google/start', S1);
+  const signIn = await fetch(url, { redirect: 'manual' });
+  const back = await fetch(signIn.headers.get('location'), { redirect: 'manual' });
+  if (!/gcal=connected/.test(back.headers.get('location') || '')) throw new Error(`Google sign-in failed: ${back.headers.get('location')}`);
+  await new Promise((r) => setTimeout(r, 4000)); // CRM items reach the fake Google
+}
 
 // ---- Screenshots ----
 const browser = await chromium.launch({ channel: 'chrome' });
@@ -86,6 +85,9 @@ async function session(token) {
   await page.waitForTimeout(1500);
   // A guided tour may still pop up on a first login
   for (const name of [/Skip tour/i]) await page.getByRole('button', { name }).click({ timeout: 1500 }).catch(() => {});
+  // The "What's new" popup comes ~2.5 s after login: close it
+  await page.locator('[data-whats-new-ok]').click({ timeout: 6000 }).catch(() => {});
+  await page.waitForTimeout(400);
   return { ctx, page };
 }
 async function shot(page, name, locator, opts = {}) {
@@ -114,7 +116,7 @@ const week = async (page) => { await page.getByRole('tab', { name: 'Week' }).cli
   await page.locator('[data-cal-connect]').click();
   await page.waitForSelector('[data-cal-google]');
   await page.waitForTimeout(800);
-  await shot(page, 'cal-connected', '[data-cal-google] > div:first-child');
+  await shot(page, 'cal-twoway', '[data-cal-connected]');
   await page.keyboard.press('Escape');
   await page.locator('[data-cal-add]').click();
   await page.waitForSelector('[data-cal-form]');
@@ -127,8 +129,14 @@ const week = async (page) => { await page.getByRole('tab', { name: 'Week' }).cli
 { // Staff not connected yet: the steps and the paste box
   const { ctx, page } = await session(S2);
   await page.locator('[data-cal-connect]').click();
-  await page.waitForSelector('[data-cal-steps]');
+  await page.waitForSelector('[data-cal-oauth]');
   await page.waitForTimeout(800);
+  await shot(page, 'cal-oauth', '[data-cal-oauth]');
+  await page.locator('[data-cal-secret] > summary').click();
+  await page.waitForSelector('[data-cal-steps]');
+  // The window's sticky title would cover the top of the steps in the screenshot
+  await page.addStyleTag({ content: '[role="dialog"] > .sticky { position: static !important; }' });
+  await page.waitForTimeout(600);
   await shot(page, 'cal-steps', '[data-cal-steps]');
   await page.locator('#cal-feed-url').fill('https://calendar.google.com/calendar/ical/arjun%40gmail.com/private-1a2b3c/basic.ics');
   await page.getByRole('button', { name: 'Show address' }).click();
@@ -158,6 +166,6 @@ for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.html'))) {
   await page.close();
 }
 await browser.close();
-icsServer.close();
+fakeGoogle.close();
 console.log(made.join('\n'));
 if (errors.length) { console.log('PROBLEMS:\n' + [...new Set(errors)].join('\n')); process.exitCode = 1; }

@@ -8,24 +8,25 @@
 .flow .c { background: #ecfdf5; border: 1px solid #a7f3d0; }
 .flow .arrow { font-size: 20px; color: #059669; font-weight: 700; text-align: center; line-height: 1; }
 .flow .arrow small { display: block; font-size: 8.5px; font-weight: 600; }
+.ways th:first-child { width: 28%; }
 </style></head>
 <body>
 <div class="cover">
   <h1>Calendar — connect your Google Calendar</h1>
-  <div class="sub">See your Google Calendar events in the CRM, next to your tasks and follow-ups. Your owner sees the whole team in one calendar.</div>
-  <span class="tag">For every staff member and owner · about 2 minutes, once</span>
+  <div class="sub">Your Google events in the CRM, and your CRM tasks, follow-ups and meetings in Google Calendar, so your phone reminds you. Your owner sees the whole team in one calendar.</div>
+  <span class="tag">For every staff member and owner · about 1 minute, once</span>
 </div>
-
 
 <h2>How it works</h2>
 <div class="flow">
   <div class="b g"><b>Google Calendar</b><br>Events you add on your phone or computer</div>
-  <div class="arrow">→<small>every 15 min</small></div>
-  <div class="b c"><b>CRM Calendar</b><br>Shows them next to your tasks and follow-ups</div>
+  <div class="arrow">⇄<small>both ways</small></div>
+  <div class="b c"><b>CRM Calendar</b><br>Your tasks, follow-ups, lead calls and entries</div>
 </div>
 <ul>
-  <li><b>Google → CRM works.</b> Add a meeting in Google Calendar and it shows in the CRM by itself, within about 15 minutes.</li>
-  <li><b>CRM → Google does not.</b> The CRM only <b>reads</b> your Google Calendar. It never changes, adds or deletes anything there. Entries you add in the CRM stay in the CRM.</li>
+  <li><b>Google → CRM.</b> Add a meeting in Google Calendar and it shows in the CRM by itself.</li>
+  <li><b>CRM → Google.</b> Your CRM tasks, follow-ups, lead calls and entries are added to your Google Calendar (you choose which), so your phone reminds you. When you finish a task or delete an entry in the CRM, it is removed from Google too.</li>
+  <li>The CRM <b>never changes or deletes your own Google events</b>. It only manages the events it added (they say “From Travel-Trade CRM”).</li>
   <li>In Google, add things as an <b>Event</b>. Google “Tasks” (with a tick box) are not shared by Google, so they do not come to the CRM.</li>
   <li>No Google Calendar? You can still use the CRM calendar: <b class="menu">+ Add entry</b>. Your tasks and follow-ups are there anyway.</li>
 </ul>
@@ -35,7 +36,32 @@
 </div>
 <figure><img src="{{shot:cal-owner}}"><figcaption>The owner’s Team Calendar: tasks, follow-ups, entries and Google events of every staff member.</figcaption></figure>
 
-<h2 class="pb">Part A — Never used Google Calendar? Start here</h2>
+<h2 class="pb">Two ways to connect</h2>
+<table class="ways">
+  <tr><th>Way</th><th>What it does</th><th>Use it when</th></tr>
+  <tr><td><b>Sign in with Google</b> (recommended)</td><td>Both ways: Google → CRM and CRM → Google. One click, works on a phone.</td><td>Almost always.</td></tr>
+  <tr><td><b>Secret address</b></td><td>Read only: Google → CRM. CRM entries stay in the CRM.</td><td>Your company Google account blocks “Sign in with Google”.</td></tr>
+</table>
+
+<h2>Part A — Sign in with Google (recommended)</h2>
+<ol class="steps">
+  <li>In the CRM, open <b class="menu">Calendar</b> (staff: <b class="menu">My Calendar</b>) in the left menu. On the phone it is under <b class="menu">More</b>.</li>
+  <li>Press <b class="menu">Connect Google Calendar</b>, then <b class="menu">Sign in with Google</b>.</li>
+  <li>Choose your Gmail account.</li>
+  <li>If Google shows <b>“Google hasn’t verified this app”</b>: press <b class="menu">Advanced</b> → <b class="menu">Go to Travel-Trade CRM</b>. This only means Google’s review of the CRM is not finished yet.</li>
+  <li>On the next screen, <b>tick the calendar box</b> (“See, edit, share and permanently delete … calendars”) and press <b class="menu">Continue</b>. Without the tick, the calendar cannot be connected.</li>
+  <li>You are back in the CRM with <b>“Google Calendar is connected both ways”</b>. Your Google events show in a few seconds, and your CRM items appear in Google Calendar within a few minutes.</li>
+</ol>
+<div class="two">
+  <figure><img src="{{shot:cal-oauth}}"><figcaption>Press Sign in with Google.</figcaption></figure>
+  <figure><img src="{{shot:cal-twoway}}"><figcaption>Connected both ways. Choose what goes to Google.</figcaption></figure>
+</div>
+<h3>Choose what goes to Google</h3>
+<p>Open <b class="menu">My Google Calendar</b> and tick or untick <b>Calendar entries</b>, <b>Tasks</b>, <b>Follow-ups</b> and <b>Lead calls</b>. Unticked items are removed from Google in a moment.</p>
+<div class="box tip"><b>Change CRM items in the CRM, not in Google.</b> If you edit an event that came from the CRM inside Google, the CRM puts it back the next time the item changes in the CRM.</div>
+<figure><img src="{{shot:cal-staff}}"><figcaption>A staff calendar: own tasks, lead calls, entries and Google events (Google icon).</figcaption></figure>
+
+<h2 class="pb">Part B — Never used Google Calendar? Start here</h2>
 <p><b>Every Gmail account already has a Google Calendar.</b> There is nothing to create: if you have a Gmail address, you have a calendar.</p>
 <ol class="steps">
   <li>On your phone, open the <b>Google Calendar</b> app (install it from the Play Store / App Store if it is missing). On a computer, open <b>calendar.google.com</b>.</li>
@@ -43,9 +69,10 @@
   <li>Press <b class="menu">+ Create</b> (on the phone: the big <b>+</b> button) → <b class="menu">Event</b>.</li>
   <li>Type what it is (for example “Meeting with Al Noor Foods”), choose the date and time, and press <b class="menu">Save</b>.</li>
 </ol>
-<p class="small">After you connect it once (Part B), every event you add like this also shows in your CRM calendar.</p>
+<p class="small">After you connect it once (Part A), every event you add like this also shows in your CRM calendar.</p>
 
-<h2>Part B — Copy your secret address from Google (once, on a computer)</h2>
+<h2>Part C — Other way: secret address (read only)</h2>
+<p>Use this only if “Sign in with Google” does not work for your account. In the CRM it is under <b class="menu">Connect Google Calendar</b> → <b>Other way: secret address</b>.</p>
 <div class="box warn"><b>Use a computer for this part.</b> The secret address is only in Google Calendar on the web, not in the phone app. Only a phone? Open Chrome → <b>calendar.google.com</b> → menu <b>⋮</b> → tick <b>Desktop site</b>, then follow the same steps.</div>
 <figure><img src="{{shot:cal-steps}}" style="max-height:none"><figcaption>The five steps. The red rings show where to click.</figcaption></figure>
 <ol class="steps">
@@ -53,39 +80,28 @@
   <li>On the left, under <b>Settings for my calendars</b>, click <b>your name</b>.</li>
   <li>Click <b class="menu">Integrate calendar</b> on the left (or scroll down to it).</li>
   <li>Find <b>Secret address in iCal format</b> and click the <b>copy</b> button next to it. <u>Not</u> the “Public address in iCal format”.</li>
+  <li>In the CRM, paste it into <b>Paste the secret address here</b> and press <b class="menu">Connect</b>.</li>
 </ol>
-<p class="small">Google may show a warning that this address is private. That is correct: it lets the CRM read your calendar. Do not send it to anyone else.</p>
+<figure><img src="{{shot:cal-paste}}" style="max-height:200px"><figcaption>Paste the secret address and press Connect.</figcaption></figure>
 
-<h2 class="pb">Part C — Paste it in the CRM</h2>
-<ol class="steps">
-  <li>In the CRM, open <b class="menu">Calendar</b> (staff: <b class="menu">My Calendar</b>) in the left menu. On the phone it is under <b class="menu">More</b>.</li>
-  <li>Press <b class="menu">Connect Google Calendar</b>.</li>
-  <li>Paste the address into <b>Paste the secret address here</b> and press <b class="menu">Connect</b>.</li>
-  <li>You see <b>Connected. N events found.</b> Close the window: your Google events are now in your calendar.</li>
-</ol>
-<div class="two">
-  <figure><img src="{{shot:cal-paste}}"><figcaption>Paste the secret address and press Connect.</figcaption></figure>
-  <figure><img src="{{shot:cal-connected}}"><figcaption>Connected: the CRM refreshes it every 15 minutes.</figcaption></figure>
-</div>
-<figure><img src="{{shot:cal-staff}}"><figcaption>A staff calendar: own tasks, lead calls, entries and Google events (Google icon).</figcaption></figure>
-
-<h2>Part D — Add an entry in the CRM</h2>
+<h2 class="pb">Part D — Add an entry in the CRM</h2>
 <ol class="steps">
   <li>Press <b class="menu">+ Add entry</b> (or double-click a day, or the <b>+</b> next to a day in Week view).</li>
   <li>Type what it is, choose the date, start and end time (or <b>All day</b>), where, and notes. <b>Until</b> makes it last several days (for example a trade fair).</li>
   <li>Owners can choose <b>Whose calendar</b> to put it on a staff member’s calendar. Staff see it but cannot change it.</li>
-  <li>With phone notifications on, you get a reminder at the start time.</li>
+  <li>With Sign in with Google, the entry also goes to your Google Calendar. With phone notifications on, the CRM also reminds you at the start time.</li>
 </ol>
-<figure><img src="{{shot:cal-add}}" style="max-height:300px"><figcaption>Add an entry. It stays in the CRM (it is not sent to Google).</figcaption></figure>
+<figure><img src="{{shot:cal-add}}" style="max-height:300px"><figcaption>Add an entry.</figcaption></figure>
 
 <h2>If something does not work</h2>
 <table>
   <tr><th>Problem</th><th>What to do</th></tr>
-  <tr><td>“This is the public address”</td><td>You copied the Public address. Copy the <b>Secret address in iCal format</b> (it has “private-” in it).</td></tr>
-  <tr><td>“The calendar refused the address”</td><td>The address was reset in Google or copied incompletely. Copy it again with the copy button and connect again.</td></tr>
-  <tr><td>I can’t find “Integrate calendar”</td><td>You are in the phone app or on a work account. Use calendar.google.com on a computer. On some company (Google Workspace) accounts the admin has switched the secret address off: ask your IT admin, or add entries in the CRM instead.</td></tr>
+  <tr><td>“Google hasn’t verified this app”</td><td>Press <b>Advanced</b> → <b>Go to Travel-Trade CRM</b>. It is safe; Google’s review is not finished yet.</td></tr>
+  <tr><td>“Calendar access was not allowed”</td><td>On Google’s screen you did not tick the calendar box. Press Sign in with Google again and tick it.</td></tr>
+  <tr><td>“Access blocked” or your company account cannot sign in</td><td>Your company’s Google admin blocks outside apps. Ask your IT admin, or use the secret address (Part C).</td></tr>
   <tr><td>A new Google event is not showing yet</td><td>Wait up to 15 minutes, or open <b>My Google Calendar → Refresh now</b>. Check it is an <b>Event</b>, not a Google Task.</td></tr>
-  <tr><td>I added something in the CRM but it is not in Google</td><td>That is normal. The CRM only reads Google; it never writes to it.</td></tr>
-  <tr><td>I want to stop sharing</td><td>CRM: <b>My Google Calendar → Disconnect</b> (its events are deleted from the CRM). In Google you can also press <b>Reset</b> next to the secret address.</td></tr>
+  <tr><td>A CRM item is not in Google</td><td>Check it is ticked under <b>My Google Calendar</b> (entries, tasks, follow-ups, lead calls). Finished tasks are removed on purpose. With the secret address, nothing goes to Google.</td></tr>
+  <tr><td>“This is the public address”</td><td>Secret address only: copy the <b>Secret address in iCal format</b> (it has “private-” in it).</td></tr>
+  <tr><td>I want to stop</td><td>CRM: <b>My Google Calendar → Disconnect</b>. The CRM removes the events it added to Google and deletes your saved Google events. You can also remove the app in your Google Account → Security → Third-party connections.</td></tr>
 </table>
 </body></html>

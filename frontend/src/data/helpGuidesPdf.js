@@ -5,10 +5,10 @@
  */
 export const HELP_GUIDES_PDF = [
   {
-    id: 'guide-calendar', file: 'calendar-google-setup-guide.pdf', audience: 'everyone', pages: 5,
+    id: 'guide-calendar', file: 'calendar-google-setup-guide.pdf', audience: 'everyone', pages: 7,
     title: 'Calendar: connect your Google Calendar',
-    description: 'How the team calendar works, starting with Google Calendar, copying the secret address (with pictures), connecting it, adding entries, and fixes.',
-    keywords: ['calendar', 'google calendar', 'outlook', 'ical', 'ics', 'secret address', 'schedule', 'meeting', 'event', 'pdf', 'guide'],
+    description: 'How the team calendar works, Sign in with Google (both ways) and choosing what goes to Google, starting with Google Calendar, the read-only secret address (with pictures), adding entries, and fixes.',
+    keywords: ['calendar', 'google calendar', 'sign in with google', 'sync', 'outlook', 'ical', 'ics', 'secret address', 'schedule', 'meeting', 'event', 'pdf', 'guide'],
   },
   {
     id: 'guide-whatsapp', file: 'whatsapp-marketing-setup-guide.pdf', audience: 'owners', pages: 8,
