@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ChevronLeft, ChevronRight, CalendarDays, Plus, Loader2, X, Trash2, Save, RefreshCw, Link2, Unlink, ListTodo, CalendarClock,
-  Phone, StickyNote, MapPin, Users, AlertCircle, CheckCircle2, ExternalLink, Eye, EyeOff, FileDown, Info, Check,
+  Phone, StickyNote, MapPin, Users, AlertCircle, CheckCircle2, ExternalLink, Eye, EyeOff, FileDown, Check,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -485,8 +485,8 @@ export default function Calendar() {
   const [flash, setFlash] = useState('');
   const [modal, setModal] = useState(null); // { type: 'add' | 'edit' | 'item' | 'google', item }
   const [reload, setReload] = useState(0);
-  const [helpOpen, setHelpOpen] = useState(() => { try { return localStorage.getItem('crm_cal_help') !== 'hidden'; } catch { return true; } });
-  const toggleHelp = (open) => { setHelpOpen(open); try { localStorage.setItem('crm_cal_help', open ? 'shown' : 'hidden'); } catch { /* private mode */ } };
+  const [helpOpen, setHelpOpen] = useState(() => { try { return localStorage.getItem('crm_cal_help_v2') === 'shown'; } catch { return false; } });
+  const toggleHelp = (open) => { setHelpOpen(open); try { localStorage.setItem('crm_cal_help_v2', open ? 'shown' : 'hidden'); } catch { /* private mode */ } };
 
   // Visible range
   const range = useMemo(() => {
@@ -587,11 +587,11 @@ export default function Calendar() {
         <div>
           <h1 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2"><CalendarDays size={20} className="text-emerald-600" /> {isOwner ? 'Team Calendar' : 'My Calendar'}</h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            {isOwner ? 'Tasks, follow-ups, calendar entries and connected Google calendars of everyone in your company.' : 'Your tasks, follow-ups, calendar entries and your Google Calendar in one place.'}
+            {isOwner ? 'Everyone’s tasks, follow-ups and meetings in one place.' : 'Your tasks, follow-ups and meetings in one place.'}
+            {' '}<button type="button" onClick={() => toggleHelp(!helpOpen)} className="font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer" data-cal-help-open>{helpOpen ? 'Hide help' : 'How it works'}</button>
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {!helpOpen && <button className={secondary} onClick={() => toggleHelp(true)} data-cal-help-open><Info size={14} /> How it works</button>}
           <button className={secondary} onClick={() => setModal({ type: 'google' })} data-cal-connect>
             <CalendarDays size={14} className={myFeed ? 'text-emerald-600' : ''} /> {myFeed ? 'My Google Calendar' : 'Connect Google Calendar'}
             {myFeed && <span className={`w-1.5 h-1.5 rounded-full ${myFeed.last_error ? 'bg-rose-500' : 'bg-emerald-500'}`} />}
@@ -602,18 +602,14 @@ export default function Calendar() {
 
       {helpOpen && (
         <div className={`${card} p-4`} data-cal-help>
-          <div className="flex items-start justify-between gap-3 mb-2">
-            <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white"><Info size={16} className="text-emerald-600" /> How this calendar works</div>
-            <button onClick={() => toggleHelp(false)} className="text-[11px] font-semibold text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer" aria-label="Hide how it works">Hide <X size={12} className="inline" /></button>
+          <CalendarFlow compact twoWay={Boolean(myFeed && myFeed.two_way)} oauthAvailable={Boolean(data?.google_signin)} />
+          <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+            <span>{isOwner ? 'Each person connects their own Google Calendar from their own login; you then see everyone here.' : 'Step-by-step help with pictures:'}</span>
+            <span className="flex items-center gap-3">
+              <a className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400 hover:underline" href={CALENDAR_GUIDE_PDF} target="_blank" rel="noreferrer" data-cal-pdf-page><FileDown size={13} /> PDF guide</a>
+              <button type="button" onClick={() => toggleHelp(false)} className="font-semibold text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer" aria-label="Hide how it works">Hide</button>
+            </span>
           </div>
-          <div className="grid lg:grid-cols-[1fr_auto] gap-4 items-start">
-            <CalendarFlow twoWay={Boolean(myFeed && myFeed.two_way)} oauthAvailable={Boolean(data?.google_signin)} />
-            <div className="flex lg:flex-col gap-2 lg:min-w-[190px]">
-              <button className={primary} onClick={() => setModal({ type: 'google' })}><CalendarDays size={14} /> {myFeed ? 'My Google Calendar' : 'Connect Google Calendar'}</button>
-              <a className={secondary} href={CALENDAR_GUIDE_PDF} target="_blank" rel="noreferrer" data-cal-pdf-page><FileDown size={14} /> Step-by-step PDF</a>
-            </div>
-          </div>
-          {isOwner && <p className="mt-3 text-[11px] text-slate-500">Tip for owners: send the PDF to your staff. Each person connects their own Google Calendar from their own login; you then see everyone here.</p>}
         </div>
       )}
 

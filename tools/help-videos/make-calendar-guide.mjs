@@ -77,7 +77,7 @@ const shots = {};
 const errors = [];
 async function session(token) {
   const ctx = await browser.newContext({ viewport: { width: 1360, height: 860 }, deviceScaleFactor: 1.5 });
-  await ctx.addInitScript((t) => { try { localStorage.setItem('crm_token', t); localStorage.setItem('crm_tour_skip', '1'); localStorage.setItem('crm_active_tab', 'calendar'); localStorage.removeItem('crm_cal_help'); localStorage.setItem('crm_push_banner_hidden_at', String(Date.now())); } catch {} }, token);
+  await ctx.addInitScript((t) => { try { localStorage.setItem('crm_token', t); localStorage.setItem('crm_tour_skip', '1'); localStorage.setItem('crm_active_tab', 'calendar'); localStorage.removeItem('crm_cal_help_v2'); localStorage.setItem('crm_push_banner_hidden_at', String(Date.now())); } catch {} }, token);
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(APP);
@@ -103,14 +103,12 @@ const week = async (page) => { await page.getByRole('tab', { name: 'Week' }).cli
 
 { // Owner: team calendar (week view, everyone)
   const { ctx, page } = await session(T);
-  await page.locator('[data-cal-help]').getByRole('button', { name: /Hide/ }).click();
   await week(page);
   await shot(page, 'cal-owner', '[data-calendar-page]');
   await ctx.close();
 }
 { // Staff with Google connected
   const { ctx, page } = await session(S1);
-  await page.locator('[data-cal-help]').getByRole('button', { name: /Hide/ }).click();
   await week(page);
   await shot(page, 'cal-staff', '[data-calendar-page]');
   await page.locator('[data-cal-connect]').click();
