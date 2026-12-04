@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Calculator, Plus, Pencil, Trash2, Save, X, ArrowUp, ArrowDown, Copy, Eye, EyeOff, Search, Info } from 'lucide-react';
 import { evaluateCalculator, checkCalculator, makeKey, currencyOf, unitText, upgradeToCurrency, EXAMPLE_ROWS, FUNCTION_NAMES } from '../data/formula';
+import SheetEditor from '../components/SheetEditor';
 
 const KIND_LABELS = { number: 'Input box (number)', select: 'Dropdown (choices)', formula: 'Formula (result)', heading: 'Heading (title only)', currency: 'Currency (pick only)' };
 
@@ -40,6 +41,13 @@ function useFx(apiBase, getHeaders, cur) {
   return fx;
 }
 const EMPTY = { name: '', description: '', active: true, audience: 'all', company_ids: [], rows: [] };
+
+/** Sheet view with live results (uses the same exchange rate as the preview). */
+function SheetPane({ form, setForm, apiBase, getHeaders }) {
+  const fx = useFx(apiBase, getHeaders, currencyOf(form.rows, {}));
+  const setRows = (next) => setForm((f) => ({ ...f, rows: typeof next === 'function' ? next(f.rows) : next }));
+  return <SheetEditor rows={form.rows} setRows={setRows} fx={fx.rate} currencyPick={CurrencyPick} />;
+}
 const inputCls = 'w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500';
 const fmt = (v, d = 2) => (v === null || v === undefined ? '—' : Number(v).toLocaleString('en-US', { maximumFractionDigits: d }));
 
@@ -217,6 +225,8 @@ export default function CalculatorsSection({ apiBase, getHeaders, showToast, use
   const [form, setForm] = useState(null); // calculator being edited
   const [busy, setBusy] = useState(false);
   const [companyQ, setCompanyQ] = useState('');
+  const [view, setView] = useState(() => { try { return localStorage.getItem('calc_editor_view') || 'sheet'; } catch { return 'sheet'; } });
+  const chooseView = (v) => { setView(v); try { localStorage.setItem('calc_editor_view', v); } catch { /* ignore */ } };
 
   const owners = useMemo(() => users.filter((u) => u.persona === 'owner' || u.is_owner || u.role === 'admin'), [users]);
 
@@ -323,6 +333,16 @@ export default function CalculatorsSection({ apiBase, getHeaders, showToast, use
                 <button type="button" onClick={() => setForm((f) => ({ ...f, rows: upgradeToCurrency(f.rows).map((r) => ({ ...r, _autoKey: false })) }))} className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer">Use currency dropdowns</button>
               </div>
             )}
+            <div className="flex items-center gap-2" data-calc-view>
+              <span className="text-[11px] font-bold text-slate-500">Edit as</span>
+              <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden text-[11px] font-bold">
+                {[['sheet', 'Sheet (like Google Sheets)'], ['boxes', 'Detailed boxes']].map(([v, l]) => (
+                  <button key={v} type="button" onClick={() => chooseView(v)} className={`px-3 py-1.5 cursor-pointer ${view === v ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`} aria-pressed={view === v}>{l}</button>
+                ))}
+              </div>
+            </div>
+            {view === 'sheet' && <SheetPane form={form} setForm={setForm} apiBase={apiBase} getHeaders={getHeaders} />}
+            {view === 'boxes' && <>
             <div className="rounded-xl border border-indigo-100 bg-indigo-50/60 p-3 text-[11px] text-slate-600 space-y-1">
               <div className="font-bold text-slate-800 flex items-center gap-1"><Info size={12} /> How formulas work</div>
               <div>Use the <b>box names</b> (or row numbers like <b>R5</b>) with <b>+ − * / ^</b> and brackets. <b>2%</b> means 0.02.</div>
@@ -344,6 +364,7 @@ export default function CalculatorsSection({ apiBase, getHeaders, showToast, use
               <button type="button" onClick={() => addRow('heading')} className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-slate-700 text-xs font-bold cursor-pointer flex items-center gap-1"><Plus size={13} /> Heading</button>
               <button type="button" onClick={() => addRow('currency')} className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold cursor-pointer flex items-center gap-1" title="A box that only picks a currency. Add a Local and a Quote currency box, then use fx in formulas."><Plus size={13} /> Currency</button>
             </div>
+            </>}
             {problems.length > 0 && (
               <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 space-y-0.5" data-calc-problems>
                 {problems.slice(0, 8).map((p) => <div key={p}>• {p}</div>)}
@@ -362,7 +383,7 @@ export default function CalculatorsSection({ apiBase, getHeaders, showToast, use
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-xl font-black text-slate-900 flex items-center gap-2"><Calculator size={20} className="text-indigo-600" /> Calculators</h2>
-          <p className="text-xs text-slate-500 mt-1 max-w-2xl">Build a calculator like a sheet: add input boxes and formulas. Companies see it in the CRM under the Price calculator, with no code.</p>
+          <p className="text-xs text-slate-500 mt-1 max-w-2xl">Build a calculator like a Google Sheet: names in column A, numbers or =formulas in column B. Companies see it in the CRM under the Price calculator, with no code.</p>
         </div>
         <div className="flex gap-2">
           <button type="button" onClick={() => setForm({ ...EMPTY, name: 'Export price (FOB / CFR / CIF)', description: 'Price to quote the buyer, like the company sheet', rows: EXAMPLE_ROWS.map((r) => ({ ...r, _autoKey: false })) })} className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 cursor-pointer flex items-center gap-1.5"><Copy size={14} /> Start from the export example</button>

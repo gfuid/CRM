@@ -1,0 +1,346 @@
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { GripVertical, Plus, Trash2, ArrowUpToLine, ArrowDownToLine, Info, X } from 'lucide-react';
+import { evaluateCalculator, makeKey, FUNCTION_NAMES } from '../data/formula';
+import { toSheetFormula, fromSheetFormula, renameInFormulas, insertAt, cellName } from '../data/sheetRefs';
+
+/*
+ * Google-Sheets-like editor for a calculator.
+ *   Column A = the name of the row (Particulars), column B = its value:
+ *     empty or a number  -> a box people fill in (blue)
+ *     starts with "="    -> a formula, like =B3 * 1000 + B5 (green, shows the result)
+ *   The formula bar at the top edits the selected cell. While a formula is being typed, clicking another cell
+ *   adds its reference (B4). Rows can be dragged by their number to move them; formulas keep pointing at the
+ *   same rows because they are saved with box names (see data/sheetRefs.js).
+ */
+
+const KIND_LABELS = { number: 'Input box', select: 'Dropdown', formula: 'Formula', heading: 'Heading', currency: 'Currency' };
+const fmt = (v, d = 2) => (v === null || v === undefined ? '' : Number(v).toLocaleString('en-US', { maximumFractionDigits: d }));
+const small = 'px-2 py-1 text-[11px] bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500';
+
+const newRow = (kind, rows, at) => {
+  const label = kind === 'heading' ? 'Section title' : kind === 'formula' ? 'Result' : `Row ${at + 1}`;
+  const key = makeKey(kind === 'currency' ? 'currency' : label, rows.map((r) => r.key));
+  return {
+    key, label, kind, unit: '', hint: '', _autoKey: true,
+    ...(kind === 'number' ? { default: '' } : {}),
+    ...(kind === 'formula' ? { formula: '', highlight: false, decimals: 2 } : {}),
+    ...(kind === 'select' ? { options: [{ label: 'Option 1', value: 1 }], default: 1 } : {}),
+  };
+};
+
+/** Text of a cell as typed (what the formula bar shows). */
+const cellText = (row, col, rows) => {
+  if (!row) return '';
+  if (col === 'A') return row.label || '';
+  if (row.kind === 'formula') return toSheetFormula(row.formula, rows);
+  if (row.kind === 'number') return row.default === undefined || row.default === null ? '' : String(row.default);
+  return '';
+};
+const editable = (row, col) => Boolean(row) && (col === 'A' || row.kind === 'number' || row.kind === 'formula');
+
+export default function SheetEditor({ rows, setRows, fx, currencyPick: CurrencyPick }) {
+  const [sel, setSel] = useState({ r: 0, c: 'B' });
+  const [editing, setEditing] = useState(null); // 'cell' | 'bar' | null
+  const [draft, setDraft] = useState('');
+  const [dragFrom, setDragFrom] = useState(null);
+  const [dragOver, setDragOver] = useState(null);
+  const barRef = useRef(null);
+  const cellRef = useRef(null);
+  const gridRef = useRef(null);
+  const caretRef = useRef(null);
+  const editingRef = useRef(null); // the cell being typed in, so a late blur never saves twice
+
+  const row = rows[sel.r];
+  const hasCurrency = rows.some((r) => r.kind === 'currency');
+  const { values, errors } = useMemo(() => evaluateCalculator(rows, {}, { fx: fx || undefined }), [rows, fx]);
+  const formulaMode = editing && sel.c === 'B' && draft.trim().startsWith('=');
+
+  // keep the selection inside the sheet
+  useEffect(() => { if (sel.r > rows.length - 1) setSel({ r: Math.max(0, rows.length - 1), c: sel.c }); }, [rows.length, sel.r, sel.c]);
+
+  const update = (i, patch) => setRows((list) => list.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+
+  /** Save what was typed into the selected cell. */
+  const commit = (text = draft) => {
+    const target = editingRef.current;
+    if (!target) { setEditing(null); return; }
+    editingRef.current = null;
+    const { r: i, c } = target;
+    const r = rows[i];
+    if (!r) { setEditing(null); return; }
+    if (c === 'A') {
+      const label = text;
+      if (r._autoKey !== false) {
+        const key = makeKey(label || `row ${i + 1}`, rows.filter((_, j) => j !== i).map((x) => x.key));
+        setRows((list) => renameInFormulas(list, r.key, key).map((x, j) => (j === i ? { ...x, label, key } : x)));
+      } else update(i, { label });
+    } else if (r.kind === 'number' || r.kind === 'formula') {
+      const t = String(text).trim();
+      if (t.startsWith('=')) update(i, { kind: 'formula', formula: fromSheetFormula(t, rows), decimals: r.decimals ?? 2, highlight: Boolean(r.highlight) });
+      else update(i, { kind: 'number', formula: undefined, default: t === '' ? '' : (Number.isFinite(Number(t)) ? Number(t) : r.default ?? '') });
+    }
+    setEditing(null);
+  };
+  const cancel = () => { editingRef.current = null; setEditing(null); setDraft(cellText(row, sel.c, rows)); gridRef.current?.focus(); };
+
+  const select = (i, c) => {
+    if (editing) commit();
+    setSel({ r: i, c });
+    setDraft(cellText(rows[i], c, rows));
+  };
+  // keep the bar in step with the selection when not typing
+  useEffect(() => { if (!editing) setDraft(cellText(row, sel.c, rows)); }, [row, sel.c, rows, editing]);
+
+  const startEdit = (where, seed) => {
+    if (!editable(row, sel.c)) return;
+    editingRef.current = { r: sel.r, c: sel.c };
+    if (seed !== undefined) setDraft(seed);
+    setEditing(where);
+  };
+  // Focus the cell / bar in the same frame, so fast typing after the first key is not lost
+  useLayoutEffect(() => {
+    if (!editing) return;
+    const el = editing === 'bar' ? barRef.current : cellRef.current;
+    if (el && document.activeElement !== el) { el.focus(); const n = el.value.length; el.setSelectionRange(n, n); }
+  }, [editing]);
+
+  /** While typing a formula, a click on a cell adds its reference instead of moving. */
+  const onCellMouseDown = (e, i, c) => {
+    if (formulaMode && c === 'B' && i !== sel.r) {
+      e.preventDefault();
+      const el = editing === 'bar' ? barRef.current : cellRef.current;
+      const caret = el ? el.selectionStart : draft.length;
+      const next = insertAt(draft, caret, cellName(i));
+      setDraft(next.text);
+      caretRef.current = next.caret;
+      setTimeout(() => { if (el) { el.focus(); el.setSelectionRange(next.caret, next.caret); } }, 0);
+    }
+  };
+  const addToFormula = (piece) => {
+    if (!formulaMode) return;
+    const el = editing === 'bar' ? barRef.current : cellRef.current;
+    const next = insertAt(draft, el ? el.selectionStart : draft.length, piece);
+    setDraft(next.text);
+    setTimeout(() => { if (el) { el.focus(); el.setSelectionRange(next.caret, next.caret); } }, 0);
+  };
+
+  const onEditKey = (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); commit(); setSel((s) => ({ r: Math.min(rows.length - 1, s.r + 1), c: s.c })); gridRef.current?.focus(); }
+    else if (e.key === 'Escape') { e.preventDefault(); cancel(); }
+    else if (e.key === 'Tab') { e.preventDefault(); commit(); setSel((s) => ({ ...s, c: s.c === 'A' ? 'B' : 'A' })); gridRef.current?.focus(); }
+  };
+  const onGridKey = (e) => {
+    if (editing) return;
+    const move = (dr, dc) => { e.preventDefault(); setSel((s) => ({ r: Math.max(0, Math.min(rows.length - 1, s.r + dr)), c: dc ? (dc < 0 ? 'A' : 'B') : s.c })); };
+    if (e.key === 'ArrowDown') move(1, 0);
+    else if (e.key === 'ArrowUp') move(-1, 0);
+    else if (e.key === 'ArrowLeft') move(0, -1);
+    else if (e.key === 'ArrowRight' || e.key === 'Tab') move(0, 1);
+    else if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); startEdit('cell', cellText(row, sel.c, rows)); }
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && row && sel.c === 'B' && (row.kind === 'number' || row.kind === 'formula')) { e.preventDefault(); update(sel.r, { kind: 'number', formula: undefined, default: '' }); }
+    else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && editable(row, sel.c)) { e.preventDefault(); startEdit('cell', e.key); }
+  };
+
+  // ---- row actions ----
+  const insertRow = (at, kind = 'number') => {
+    setRows((list) => { const copy = [...list]; copy.splice(at, 0, newRow(kind, list, at)); return copy; });
+    setSel({ r: at, c: 'A' });
+    setTimeout(() => gridRef.current?.focus(), 0); // type straight away, like a sheet
+  };
+  const removeRow = (i) => {
+    const r = rows[i];
+    const used = rows.some((x, j) => j !== i && x.kind === 'formula' && new RegExp(`\\b${r.key}\\b`).test(x.formula || ''));
+    if (used && !window.confirm(`Row ${i + 1} (${r.label}) is used in a formula. Delete it anyway?`)) return;
+    setRows((list) => list.filter((_, j) => j !== i));
+    setTimeout(() => gridRef.current?.focus(), 0);
+  };
+  const setKind = (i, kind) => {
+    const r = rows[i];
+    const patch = { kind };
+    if (kind === 'formula') Object.assign(patch, { formula: r.formula || '', decimals: r.decimals ?? 2 });
+    if (kind === 'number') Object.assign(patch, { default: typeof r.default === 'number' ? r.default : '' });
+    if (kind === 'select' && !(r.options || []).length) Object.assign(patch, { options: [{ label: 'Option 1', value: 1 }], default: 1 });
+    if (kind === 'currency') {
+      const role = rows.some((x, j) => j !== i && x.kind === 'currency' && (x.role || 'local') === 'local') ? 'quote' : 'local';
+      Object.assign(patch, { role, default: role === 'quote' ? 'USD' : 'INR' });
+    }
+    update(i, patch);
+  };
+  const drop = (to) => {
+    if (dragFrom === null || dragFrom === to) { setDragFrom(null); setDragOver(null); return; }
+    setRows((list) => { const copy = [...list]; const [moved] = copy.splice(dragFrom, 1); copy.splice(to, 0, moved); return copy; });
+    setSel({ r: to, c: sel.c });
+    setDragFrom(null); setDragOver(null);
+  };
+
+  // ---- drawing ----
+  const bCell = (r, i) => {
+    if (r.kind === 'heading') return <span className="text-slate-300"> </span>;
+    if (r.kind === 'formula') {
+      if (errors[r.key]) return <span className="text-[10px] font-semibold text-rose-700" title={errors[r.key]}>{/divide by 0|has no value/i.test(errors[r.key]) ? '—' : `⚠ ${errors[r.key]}`}</span>;
+      return <span className="font-bold tabular-nums">{fmt(values[r.key], r.decimals ?? 2)}</span>;
+    }
+    if (r.kind === 'select') return <span className="font-semibold">{((r.options || []).find((o) => String(o.value) === String(r.default)) || (r.options || [])[0] || {}).label || 'Choose'} ▾</span>;
+    if (r.kind === 'currency') return <span className="font-semibold">{r.default || (r.role === 'quote' ? 'USD' : 'INR')} ▾ <span className="text-[10px] font-normal text-slate-500">{r.role === 'quote' ? 'quote' : 'local'}</span></span>;
+    return <span className="tabular-nums">{r.default === '' || r.default === undefined ? '' : fmt(r.default, 6)}</span>;
+  };
+  const bBg = (r) => (r.kind === 'formula' ? (errors[r.key] && !/divide by 0|has no value/i.test(errors[r.key]) ? 'bg-rose-50' : 'bg-[#d9ead3]') : r.kind === 'heading' ? 'bg-slate-100' : r.kind === 'currency' ? 'bg-amber-50' : 'bg-[#dbe7fb]');
+
+  const barDisabled = !editable(row, sel.c);
+  const barValue = editing ? draft : cellText(row, sel.c, rows);
+
+  return (
+    <div className="rounded-xl border border-slate-300 bg-white overflow-hidden" data-sheet-editor>
+      {/* Toolbar */}
+      <div className="flex flex-wrap items-center gap-1.5 px-2 py-1.5 border-b border-slate-200 bg-slate-50 text-[11px]">
+        <span className="font-bold text-slate-500 mr-1">Row {row ? sel.r + 1 : '—'}:</span>
+        <select value={row ? row.kind : ''} disabled={!row} onChange={(e) => setKind(sel.r, e.target.value)} className={small} aria-label="Row type" data-sheet-kind>
+          {Object.entries(KIND_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select>
+        <button type="button" onClick={() => insertRow(row ? sel.r : 0)} className="px-2 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-50 cursor-pointer flex items-center gap-1" title="Insert a row above"><ArrowUpToLine size={12} /> Row above</button>
+        <button type="button" onClick={() => insertRow(row ? sel.r + 1 : rows.length)} className="px-2 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-50 cursor-pointer flex items-center gap-1" title="Insert a row below" data-sheet-add-below><ArrowDownToLine size={12} /> Row below</button>
+        <button type="button" disabled={!row} onClick={() => removeRow(sel.r)} className="px-2 py-1 rounded-md border border-rose-200 bg-white text-rose-600 hover:bg-rose-50 cursor-pointer flex items-center gap-1 disabled:opacity-40"><Trash2 size={12} /> Delete row</button>
+        {row && row.kind === 'formula' && (
+          <>
+            <label className="flex items-center gap-1 ml-1 cursor-pointer"><input type="checkbox" checked={Boolean(row.highlight)} onChange={(e) => update(sel.r, { highlight: e.target.checked })} /> Main result</label>
+            <label className="flex items-center gap-1">Decimals <input type="number" min={0} max={6} value={row.decimals ?? 2} onChange={(e) => update(sel.r, { decimals: Number(e.target.value) })} className={`${small} w-12`} /></label>
+          </>
+        )}
+      </div>
+
+      {/* Formula bar */}
+      <div className="flex items-stretch border-b border-slate-300 text-xs">
+        <div className="w-14 shrink-0 flex items-center justify-center border-r border-slate-300 font-mono font-bold text-slate-600 bg-slate-50" data-sheet-namebox>{row ? `${sel.c}${sel.r + 1}` : ''}</div>
+        <div className="px-2 flex items-center border-r border-slate-300 italic font-serif text-slate-500 select-none">fx</div>
+        <input
+          ref={barRef}
+          value={barValue}
+          disabled={barDisabled}
+          onFocus={() => { if (!editing) { editingRef.current = { r: sel.r, c: sel.c }; setEditing('bar'); setDraft(cellText(row, sel.c, rows)); } }}
+          onChange={(e) => { if (!editingRef.current) editingRef.current = { r: sel.r, c: sel.c }; setEditing('bar'); setDraft(e.target.value); }}
+          onKeyDown={onEditKey}
+          onBlur={() => { if (editing === 'bar') setTimeout(() => { if (document.activeElement !== barRef.current && document.activeElement !== cellRef.current) commit(); }, 120); }}
+          placeholder={barDisabled ? (row && row.kind === 'heading' ? 'A heading has no value' : row ? 'Set it in Row settings below' : '') : sel.c === 'A' ? 'Name of the row' : 'A number, or = to start a formula, e.g. =B3*1000'}
+          className="flex-1 px-2 py-1.5 font-mono focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
+          aria-label="Formula bar"
+          data-sheet-bar
+        />
+      </div>
+
+      {/* Formula helpers */}
+      {formulaMode && (
+        <div className="flex flex-wrap items-center gap-1 px-2 py-1 border-b border-slate-200 bg-indigo-50/60 text-[10px]" data-sheet-helpers>
+          <span className="text-slate-600 mr-1">Click a cell to add it, or:</span>
+          {['+', '-', '*', '/', '(', ')', '%'].map((op) => <button key={op} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => addToFormula(op)} className="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-mono cursor-pointer">{op}</button>)}
+          {hasCurrency && <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => addToFormula('fx')} className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-200 font-mono font-bold cursor-pointer" title="Today's exchange rate (local currency for 1 quote currency)">fx</button>}
+          {['SUM(', 'ROUND(', 'IF(', 'MAX(', 'MIN('].map((f) => <button key={f} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => addToFormula(f)} className="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-mono cursor-pointer">{f}</button>)}
+        </div>
+      )}
+
+      {/* Grid */}
+      <div ref={gridRef} tabIndex={0} onKeyDown={onGridKey} className="overflow-auto max-h-[60vh] focus:outline-none" data-sheet-grid>
+        <table className="w-full border-collapse text-xs select-none">
+          <thead className="sticky top-0 z-10">
+            <tr className="bg-slate-100 text-slate-500">
+              <th className="w-10 border border-slate-300" />
+              <th className="border border-slate-300 font-semibold py-1">A <span className="font-normal text-slate-400">· Particulars</span></th>
+              <th className="border border-slate-300 font-semibold py-1 w-[42%]">B <span className="font-normal text-slate-400">· Value / formula</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => {
+              const isSel = (c) => sel.r === i && sel.c === c;
+              const ring = (c) => (isSel(c) ? 'outline outline-2 -outline-offset-2 outline-indigo-600' : '');
+              const refHint = formulaMode && i !== sel.r ? 'cursor-copy hover:outline hover:outline-1 hover:outline-indigo-400' : 'cursor-cell';
+              return (
+                <tr key={r.key || i} className={`${dragOver === i ? 'border-t-2 border-t-indigo-500' : ''}`}
+                  onDragOver={(e) => { if (dragFrom !== null) { e.preventDefault(); setDragOver(i); } }}
+                  onDrop={(e) => { e.preventDefault(); drop(i); }}
+                  data-sheet-row={i + 1}>
+                  <td className={`border border-slate-300 text-center text-slate-500 bg-slate-50 ${sel.r === i ? 'bg-indigo-100 text-indigo-700 font-bold' : ''}`}
+                    draggable onDragStart={(e) => { setDragFrom(i); e.dataTransfer.effectAllowed = 'move'; }} onDragEnd={() => { setDragFrom(null); setDragOver(null); }}
+                    title="Drag to move this row">
+                    <span className="inline-flex items-center gap-0.5 cursor-grab"><GripVertical size={10} className="text-slate-300" />{i + 1}</span>
+                  </td>
+                  <td colSpan={r.kind === 'heading' ? 2 : 1}
+                    className={`border border-slate-300 px-2 py-1 ${r.kind === 'heading' ? 'bg-slate-100 font-black' : r.highlight ? 'font-bold' : ''} ${ring('A')} cursor-cell`}
+                    onMouseDown={(e) => onCellMouseDown(e, i, 'A')}
+                    onClick={() => { if (!(formulaMode && i !== sel.r)) select(i, 'A'); }}
+                    onDoubleClick={() => { select(i, 'A'); setTimeout(() => startEdit('cell', r.label || ''), 0); }}>
+                    {editing === 'cell' && isSel('A') ? (
+                      <input ref={cellRef} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={onEditKey} onBlur={() => setTimeout(() => { if (document.activeElement !== barRef.current && document.activeElement !== cellRef.current) commit(); }, 120)} className="w-full bg-white px-1 -mx-1 font-semibold focus:outline-none" aria-label={`A${i + 1}`} />
+                    ) : (
+                      <span>{r.label || <span className="text-slate-300">Name…</span>}{r.unit ? <span className="text-[10px] text-slate-400"> ({r.unit})</span> : null}{r.hint ? <span className="block text-[10px] text-slate-400 font-normal">{r.hint}</span> : null}</span>
+                    )}
+                  </td>
+                  {r.kind !== 'heading' && (
+                    <td className={`border border-slate-300 px-2 py-1 text-right ${bBg(r)} ${ring('B')} ${refHint}`}
+                      onMouseDown={(e) => onCellMouseDown(e, i, 'B')}
+                      onClick={() => { if (!(formulaMode && i !== sel.r)) select(i, 'B'); }}
+                      onDoubleClick={() => { select(i, 'B'); if (r.kind === 'number' || r.kind === 'formula') setTimeout(() => startEdit('cell', cellText(r, 'B', rows)), 0); }}
+                      data-sheet-cell={`B${i + 1}`}>
+                      {editing === 'cell' && isSel('B') ? (
+                        <input ref={cellRef} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={onEditKey} onBlur={() => setTimeout(() => { if (document.activeElement !== barRef.current && document.activeElement !== cellRef.current) commit(); }, 120)} className="w-full bg-white px-1 -mx-1 text-left font-mono focus:outline-none" aria-label={`B${i + 1}`} />
+                      ) : bCell(r, i)}
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
+            <tr>
+              <td className="border border-slate-300 bg-slate-50" />
+              <td colSpan={2} className="border border-slate-300 px-2 py-1">
+                <button type="button" onClick={() => insertRow(rows.length)} className="text-[11px] font-bold text-indigo-600 cursor-pointer flex items-center gap-1" data-sheet-add><Plus size={12} /> Add row</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      {/* Settings of the selected row */}
+      {row && (
+        <div className="border-t border-slate-200 bg-slate-50 px-3 py-2 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10px] font-bold text-slate-500" data-sheet-settings>
+          <div className="sm:col-span-2 text-[11px] text-slate-700">Row {sel.r + 1} settings · <span className="font-normal">{KIND_LABELS[row.kind]}</span></div>
+          {row.kind !== 'heading' && row.kind !== 'currency' && (
+            <label>Unit (optional)<input value={row.unit || ''} onChange={(e) => update(sel.r, { unit: e.target.value })} placeholder={hasCurrency ? 'e.g. {quote}/MT or {local}/kg' : 'e.g. INR/kg'} className={`${small} w-full font-normal`} /></label>
+          )}
+          <label>Small note under the name (optional)<input value={row.hint || ''} onChange={(e) => update(sel.r, { hint: e.target.value })} placeholder="e.g. per container" className={`${small} w-full font-normal`} /></label>
+          {row.kind === 'select' && (
+            <div className="sm:col-span-2 space-y-1">Choices (name = number used in formulas)
+              {(row.options || []).map((o, k) => (
+                <div key={k} className="flex items-center gap-1 font-normal">
+                  <input value={o.label} onChange={(e) => update(sel.r, { options: row.options.map((x, j) => (j === k ? { ...x, label: e.target.value } : x)) })} className={`${small} flex-1`} placeholder="Name" />
+                  <span>=</span>
+                  <input type="number" step="any" value={o.value} onChange={(e) => update(sel.r, { options: row.options.map((x, j) => (j === k ? { ...x, value: Number(e.target.value) } : x)) })} className={`${small} w-24`} />
+                  <button type="button" onClick={() => update(sel.r, { options: row.options.filter((_, j) => j !== k) })} className="p-1 text-rose-500 cursor-pointer" aria-label="Remove choice"><X size={12} /></button>
+                </div>
+              ))}
+              <button type="button" onClick={() => update(sel.r, { options: [...(row.options || []), { label: `Option ${(row.options || []).length + 1}`, value: (row.options || []).length + 1 }] })} className="text-indigo-600 cursor-pointer">+ Add choice</button>
+            </div>
+          )}
+          {row.kind === 'currency' && (
+            <>
+              <label>This box is the
+                <select value={row.role || 'local'} onChange={(e) => update(sel.r, { role: e.target.value, default: e.target.value === 'quote' ? 'USD' : 'INR' })} className={`${small} w-full font-normal`}>
+                  <option value="local">Local currency (values typed are in it)</option>
+                  <option value="quote">Quote currency (results are shown in it)</option>
+                </select>
+              </label>
+              <label>Starting currency
+                {CurrencyPick ? <CurrencyPick value={row.default || (row.role === 'quote' ? 'USD' : 'INR')} onChange={(v) => update(sel.r, { default: v })} label="Starting currency" className={`${small} w-full font-normal`} /> : null}
+              </label>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Help */}
+      <div className="border-t border-slate-200 px-3 py-2 text-[10.5px] text-slate-600 space-y-0.5 bg-white" data-sheet-help>
+        <div className="font-bold text-slate-800 flex items-center gap-1"><Info size={11} /> Like Google Sheets</div>
+        <div>Type a <b>name in column A</b> and a <b>number in column B</b> for a box people fill in (blue). Start column B with <b>=</b> for a formula (green), e.g. <code className="bg-slate-100 px-1 rounded">=B3*1000+B5</code>.</div>
+        <div>While typing a formula, <b>click another cell</b> to add it. <b>Drag a row number</b> to move a row; formulas follow. Enter = next row, Esc = cancel, Delete = clear.</div>
+        <div>Functions: {FUNCTION_NAMES.join(', ')}. <b>5%</b> = 0.05.{hasCurrency ? <> <b>fx</b> = today&apos;s exchange rate (local for 1 quote).</> : null}</div>
+      </div>
+    </div>
+  );
+}
