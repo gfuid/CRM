@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { GripVertical, Plus, Trash2, ArrowUpToLine, ArrowDownToLine, Info, X } from 'lucide-react';
-import { evaluateCalculator, makeKey, FUNCTION_NAMES } from '../data/formula';
+import { evaluateCalculator, makeKey, currencyOf, FUNCTION_NAMES } from '../data/formula';
 import { toSheetFormula, fromSheetFormula, renameInFormulas, insertAt, cellName } from '../data/sheetRefs';
 
 /*
@@ -13,15 +13,19 @@ import { toSheetFormula, fromSheetFormula, renameInFormulas, insertAt, cellName 
  *   same rows because they are saved with box names (see data/sheetRefs.js).
  */
 
-const KIND_LABELS = { number: 'Input box', select: 'Dropdown', formula: 'Formula', heading: 'Heading', currency: 'Currency' };
+const KIND_LABELS = { number: 'Input box', select: 'Dropdown', formula: 'Formula', heading: 'Heading', currency: 'Currency', rate: 'Exchange rate' };
 const fmt = (v, d = 2) => (v === null || v === undefined ? '' : Number(v).toLocaleString('en-US', { maximumFractionDigits: d }));
 const small = 'px-2 py-1 text-[11px] bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500';
 
 const newRow = (kind, rows, at) => {
-  const label = kind === 'heading' ? 'Section title' : kind === 'formula' ? 'Result' : `Row ${at + 1}`;
-  const key = makeKey(kind === 'currency' ? 'currency' : label, rows.map((r) => r.key));
+  // The first currency box is the local one (values typed are in it), the second the quote one (results)
+  const role = kind === 'currency' ? (rows.some((r) => r.kind === 'currency' && (r.role || 'local') === 'local') ? 'quote' : 'local') : '';
+  const label = kind === 'heading' ? 'Section title' : kind === 'formula' ? 'Result' : kind === 'select' ? 'Choose'
+    : kind === 'currency' ? (role === 'quote' ? 'Quote in currency' : 'Local value in currency') : kind === 'rate' ? 'Exchange rate' : `Row ${at + 1}`;
+  const key = makeKey(kind === 'currency' ? `${role} currency` : label, rows.map((r) => r.key));
   return {
-    key, label, kind, unit: '', hint: '', _autoKey: true,
+    key, label, kind, unit: '', hint: '', _autoKey: kind !== 'currency',
+    ...(kind === 'currency' ? { role, default: role === 'quote' ? 'USD' : 'INR' } : {}),
     ...(kind === 'number' ? { default: '' } : {}),
     ...(kind === 'formula' ? { formula: '', highlight: false, decimals: 2 } : {}),
     ...(kind === 'select' ? { options: [{ label: 'Option 1', value: 1 }], default: 1 } : {}),
@@ -53,6 +57,7 @@ export default function SheetEditor({ rows, setRows, fx, currencyPick: CurrencyP
   const row = rows[sel.r];
   const hasCurrency = rows.some((r) => r.kind === 'currency');
   const { values, errors } = useMemo(() => evaluateCalculator(rows, {}, { fx: fx || undefined }), [rows, fx]);
+  const cur = currencyOf(rows, {});
   const formulaMode = editing && sel.c === 'B' && draft.trim().startsWith('=');
 
   // keep the selection inside the sheet
@@ -189,11 +194,15 @@ export default function SheetEditor({ rows, setRows, fx, currencyPick: CurrencyP
       if (errors[r.key]) return <span className="text-[10px] font-semibold text-rose-700" title={errors[r.key]}>{/divide by 0|has no value/i.test(errors[r.key]) ? '—' : `⚠ ${errors[r.key]}`}</span>;
       return <span className="font-bold tabular-nums">{fmt(values[r.key], r.decimals ?? 2)}</span>;
     }
+    if (r.kind === 'rate') {
+      if (!cur.local || !cur.quote) return <span className="text-[10px] font-semibold text-rose-700">⚠ Add a Local and a Quote currency row</span>;
+      return <span className="font-semibold tabular-nums">1 {cur.quote} = {fx ? fmt(fx, 4) : '…'} {cur.local} <span className="text-[10px] font-normal text-slate-500">live</span></span>;
+    }
     if (r.kind === 'select') return <span className="font-semibold">{((r.options || []).find((o) => String(o.value) === String(r.default)) || (r.options || [])[0] || {}).label || 'Choose'} ▾</span>;
     if (r.kind === 'currency') return <span className="font-semibold">{r.default || (r.role === 'quote' ? 'USD' : 'INR')} ▾ <span className="text-[10px] font-normal text-slate-500">{r.role === 'quote' ? 'quote' : 'local'}</span></span>;
     return <span className="tabular-nums">{r.default === '' || r.default === undefined ? '' : fmt(r.default, 6)}</span>;
   };
-  const bBg = (r) => (r.kind === 'formula' ? (errors[r.key] && !/divide by 0|has no value/i.test(errors[r.key]) ? 'bg-rose-50' : 'bg-[#d9ead3]') : r.kind === 'heading' ? 'bg-slate-100' : r.kind === 'currency' ? 'bg-amber-50' : 'bg-[#dbe7fb]');
+  const bBg = (r) => (r.kind === 'formula' ? (errors[r.key] && !/divide by 0|has no value/i.test(errors[r.key]) ? 'bg-rose-50' : 'bg-[#d9ead3]') : r.kind === 'heading' ? 'bg-slate-100' : r.kind === 'currency' || r.kind === 'rate' ? 'bg-amber-50' : 'bg-[#dbe7fb]');
 
   const barDisabled = !editable(row, sel.c);
   const barValue = editing ? draft : cellText(row, sel.c, rows);
@@ -230,7 +239,7 @@ export default function SheetEditor({ rows, setRows, fx, currencyPick: CurrencyP
           onChange={(e) => { if (!editingRef.current) editingRef.current = { r: sel.r, c: sel.c }; setEditing('bar'); setDraft(e.target.value); }}
           onKeyDown={onEditKey}
           onBlur={() => { if (editing === 'bar') setTimeout(() => { if (document.activeElement !== barRef.current && document.activeElement !== cellRef.current) commit(); }, 120); }}
-          placeholder={barDisabled ? (row && row.kind === 'heading' ? 'A heading has no value' : row ? 'Set it in Row settings below' : '') : sel.c === 'A' ? 'Name of the row' : 'A number, or = to start a formula, e.g. =B3*1000'}
+          placeholder={barDisabled ? (row && row.kind === 'heading' ? 'A heading has no value' : row && row.kind === 'rate' ? 'The live exchange rate: people see it here, and formulas can use this cell like fx' : row ? 'Set it in Row settings below' : '') : sel.c === 'A' ? 'Name of the row' : 'A number, or = to start a formula, e.g. =B3*1000'}
           className="flex-1 px-2 py-1.5 font-mono leading-5 resize-none overflow-y-auto [overflow-wrap:anywhere] focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
           style={{ maxHeight: '10.5rem' }}
           aria-label="Formula bar"
@@ -303,7 +312,20 @@ export default function SheetEditor({ rows, setRows, fx, currencyPick: CurrencyP
             <tr>
               <td className="border border-slate-300 bg-slate-50" />
               <td colSpan={2} className="border border-slate-300 px-2 py-1">
-                <button type="button" onClick={() => insertRow(rows.length)} className="text-[11px] font-bold text-indigo-600 cursor-pointer flex items-center gap-1" data-sheet-add><Plus size={12} /> Add row</button>
+                <div className="flex flex-wrap items-center gap-1.5" data-sheet-add-kinds>
+                  <button type="button" onClick={() => insertRow(rows.length)} className="text-[11px] font-bold text-indigo-600 cursor-pointer flex items-center gap-1 mr-1" data-sheet-add><Plus size={12} /> Add row</button>
+                  <span className="text-[10px] text-slate-400">or add a:</span>
+                  {[
+                    ['number', 'Input', 'bg-blue-50 border-blue-200 text-blue-800', 'A box people fill in'],
+                    ['formula', 'Formula', 'bg-emerald-50 border-emerald-200 text-emerald-800', 'A result worked out from other rows'],
+                    ['select', 'Dropdown', 'bg-slate-50 border-slate-200 text-slate-700', 'People pick one of your choices'],
+                    ['heading', 'Heading', 'bg-slate-50 border-slate-200 text-slate-700', 'A title row'],
+                    ['currency', 'Currency', 'bg-amber-50 border-amber-200 text-amber-800', 'Pick a currency. Add a Local and a Quote one, then use fx (live rate) in formulas'],
+                    ['rate', 'Exchange rate', 'bg-amber-50 border-amber-200 text-amber-800', 'Shows "1 USD = 92.97 INR" (live) exactly here. Without this row it shows under the Quote currency'],
+                  ].map(([kind, text, cls, tip]) => (
+                    <button key={kind} type="button" title={tip} onClick={() => insertRow(rows.length, kind)} className={`px-2 py-0.5 rounded-md border text-[11px] font-bold cursor-pointer flex items-center gap-0.5 ${cls}`} data-sheet-add-kind={kind}><Plus size={11} /> {text}</button>
+                  ))}
+                </div>
               </td>
             </tr>
           </tbody>
@@ -314,7 +336,7 @@ export default function SheetEditor({ rows, setRows, fx, currencyPick: CurrencyP
       {row && (
         <div className="border-t border-slate-200 bg-slate-50 px-3 py-2 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10px] font-bold text-slate-500" data-sheet-settings>
           <div className="sm:col-span-2 text-[11px] text-slate-700">Row {sel.r + 1} settings · <span className="font-normal">{KIND_LABELS[row.kind]}</span></div>
-          {row.kind !== 'heading' && row.kind !== 'currency' && (
+          {row.kind !== 'heading' && row.kind !== 'currency' && row.kind !== 'rate' && (
             <label>Unit (optional)<input value={row.unit || ''} onChange={(e) => update(sel.r, { unit: e.target.value })} placeholder={hasCurrency ? 'e.g. {quote}/MT or {local}/kg' : 'e.g. INR/kg'} className={`${small} w-full font-normal`} /></label>
           )}
           <label>Small note under the name (optional)<input value={row.hint || ''} onChange={(e) => update(sel.r, { hint: e.target.value })} placeholder="e.g. per container" className={`${small} w-full font-normal`} /></label>

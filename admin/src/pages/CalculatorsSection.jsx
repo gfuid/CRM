@@ -3,7 +3,7 @@ import { Calculator, Plus, Pencil, Trash2, Save, X, ArrowUp, ArrowDown, Copy, Ey
 import { evaluateCalculator, checkCalculator, makeKey, currencyOf, unitText, upgradeToCurrency, EXAMPLE_ROWS, FUNCTION_NAMES } from '../data/formula';
 import SheetEditor from '../components/SheetEditor';
 
-const KIND_LABELS = { number: 'Input box (number)', select: 'Dropdown (choices)', formula: 'Formula (result)', heading: 'Heading (title only)', currency: 'Currency (pick only)' };
+const KIND_LABELS = { number: 'Input box (number)', select: 'Dropdown (choices)', formula: 'Formula (result)', heading: 'Heading (title only)', currency: 'Currency (pick only)', rate: 'Exchange rate (live, shown here)' };
 
 // Every currency (the usual export ones first)
 const COMMON_CURRENCIES = ['INR', 'USD', 'EUR', 'AED', 'GBP', 'SAR', 'VND', 'LKR', 'BDT', 'NGN', 'KES', 'CNY', 'IDR', 'THB', 'MYR'];
@@ -68,6 +68,15 @@ function Preview({ calc, apiBase, getHeaders }) {
         <tbody>
           {calc.rows.map((r) => {
             if (r.kind === 'heading') return <tr key={r.key}><td colSpan={2} className={`${cell} bg-slate-100 font-black`}>{r.label}</td></tr>;
+            if (r.kind === 'rate') {
+              const when = fx.updated_at ? (fx.live ? new Date(fx.updated_at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : new Date(fx.updated_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })) : '';
+              return (
+                <tr key={r.key} data-preview-rate>
+                  <td className={cell}>{r.label}<div className="text-[10px] text-slate-500">{fx.status === 'loading' ? 'Getting the live rate…' : fx.status === 'error' ? 'The rate could not be loaded' : `${fx.live ? 'live market rate' : 'daily rate'}${when ? `, ${when}` : ''}`}</div></td>
+                  <td className={`${cell} bg-[#a4c2f4] text-right font-semibold`}>{cur.local && cur.quote && fx.rate ? `1 ${cur.quote} = ${fmt(fx.rate, 4)} ${cur.local}` : '—'}</td>
+                </tr>
+              );
+            }
             const unit = r.unit ? <span className="text-[10px] text-slate-500"> ({unitText(r.unit, cur)})</span> : null;
             if (r.kind === 'currency') {
               const val = Object.prototype.hasOwnProperty.call(test, r.key) ? test[r.key] : r.default;
@@ -76,7 +85,7 @@ function Preview({ calc, apiBase, getHeaders }) {
               return (
                 <tr key={r.key} data-preview-currency={r.role || 'local'}>
                   <td className={cell}>{r.label}
-                    {r.role === 'quote' && cur.local && cur.quote && <div className="text-[10px] text-slate-500" data-preview-fx>{fxText}</div>}
+                    {r.role === 'quote' && cur.local && cur.quote && !calc.rows.some((x) => x.kind === 'rate') && <div className="text-[10px] text-slate-500" data-preview-fx>{fxText}</div>}
                   </td>
                   <td className={`${cell} bg-[#a4c2f4] p-0`}>
                     <CurrencyPick value={val} label={r.label} onChange={(v) => setTest({ ...test, [r.key]: v })} className="w-full bg-transparent px-2 py-1 text-right font-semibold focus:outline-none" />
@@ -277,7 +286,7 @@ export default function CalculatorsSection({ apiBase, getHeaders, showToast, use
   const addRow = (kind) => setForm((f) => {
     const role = kind === 'currency' ? (f.rows.some((r) => r.kind === 'currency' && (r.role || 'local') === 'local') ? 'quote' : 'local') : '';
     const label = kind === 'formula' ? `Result ${f.rows.filter((r) => r.kind === 'formula').length + 1}` : kind === 'heading' ? 'Section title'
-      : kind === 'currency' ? (role === 'quote' ? 'Share quote in currency' : 'Local value in currency') : `Box ${f.rows.length + 1}`;
+      : kind === 'currency' ? (role === 'quote' ? 'Share quote in currency' : 'Local value in currency') : kind === 'rate' ? 'Exchange rate' : `Box ${f.rows.length + 1}`;
     const key = makeKey(kind === 'currency' ? `${role} currency` : label, f.rows.map((r) => r.key));
     const row = { key, label, kind, unit: '', hint: '', ...(kind === 'number' ? { default: '' } : {}), ...(kind === 'formula' ? { formula: '', highlight: true, decimals: 2 } : {}), ...(kind === 'select' ? { options: [{ label: 'Option 1', value: 1 }], default: 1 } : {}), ...(kind === 'currency' ? { role, default: role === 'quote' ? 'USD' : 'INR' } : {}) };
     return { ...f, rows: [...f.rows, row] };
@@ -363,6 +372,7 @@ export default function CalculatorsSection({ apiBase, getHeaders, showToast, use
               <button type="button" onClick={() => addRow('formula')} className="px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold cursor-pointer flex items-center gap-1"><Plus size={13} /> Formula</button>
               <button type="button" onClick={() => addRow('heading')} className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-slate-700 text-xs font-bold cursor-pointer flex items-center gap-1"><Plus size={13} /> Heading</button>
               <button type="button" onClick={() => addRow('currency')} className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold cursor-pointer flex items-center gap-1" title="A box that only picks a currency. Add a Local and a Quote currency box, then use fx in formulas."><Plus size={13} /> Currency</button>
+              <button type="button" onClick={() => addRow('rate')} className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold cursor-pointer flex items-center gap-1" title='Shows "1 USD = 92.97 INR" (live) exactly here'><Plus size={13} /> Exchange rate</button>
             </div>
             </>}
             {problems.length > 0 && (

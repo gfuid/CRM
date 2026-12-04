@@ -10,7 +10,7 @@ const { isOwnerUser, isSuperAdmin } = require('../utils/access');
 const STORE_ID = 'calculators';
 const MAX_CALCULATORS = 100;
 const MAX_ROWS = 60;
-const KINDS = ['number', 'select', 'formula', 'heading', 'currency'];
+const KINDS = ['number', 'select', 'formula', 'heading', 'currency', 'rate'];
 
 const str = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -76,6 +76,11 @@ const fromBody = (b = {}) => {
   }
   for (const role of ['local', 'quote']) {
     if (rows.filter((r) => r.kind === 'currency' && r.role === role).length > 1) return { error: `Only one "${role === 'local' ? 'Local' : 'Quote'} currency" box is allowed` };
+  }
+  const rateRows = rows.filter((r) => r.kind === 'rate');
+  if (rateRows.length > 1) return { error: 'Only one "Exchange rate" row is allowed' };
+  if (rateRows.length && !(rows.some((r) => r.kind === 'currency' && r.role === 'local') && rows.some((r) => r.kind === 'currency' && r.role === 'quote'))) {
+    return { error: 'The "Exchange rate" row needs a Local currency and a Quote currency box' };
   }
   const audience = b.audience === 'companies' ? 'companies' : 'all';
   const companyIds = audience === 'companies'

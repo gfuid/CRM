@@ -109,6 +109,24 @@ rec('X-09', 'Old calculator with a typed rate -> currency dropdowns + fx, same F
   `${up?.[1]?.kind}:${up?.[1]?.default} ${up?.[2]?.default} ${up?.[4]?.unit} FOB ${upRes.values.fob?.toFixed(2)} again: ${upgradeToCurrency(up)}`,
   up && up[1].role === 'local' && up[1].default === 'INR' && up[2].role === 'quote' && up[2].default === 'USD' && up[4].unit === '{local}/kg' && up[8].formula.endsWith('/ fx') && near(upRes.values.fob, 143.87) && upgradeToCurrency(up) === null && upgradeToCurrency(EXAMPLE_ROWS) === null);
 
+// "Exchange rate" row: shows the rate where the admin put it; its value is fx
+const RATE_ROWS = [
+  { key: 'rate', label: 'Exchange rate', kind: 'rate' },
+  { key: 'local', label: 'Local', kind: 'currency', role: 'local', default: 'INR' },
+  { key: 'quote', label: 'Quote', kind: 'currency', role: 'quote', default: 'USD' },
+  { key: 'amount', label: 'Amount', kind: 'number', default: 9300 },
+  { key: 'usd', label: 'In USD', kind: 'formula', formula: 'amount / rate' },
+];
+const rr = evaluateCalculator(RATE_ROWS, {}, { fx: 93 });
+rec('XR-01', 'The Exchange rate row is worth fx, so a formula can use it (9300 / rate = 100)', 'rate 93, usd 100', `rate ${rr.values.rate}, usd ${rr.values.usd}`, rr.values.rate === 93 && near(rr.values.usd, 100));
+const rrNoFx = evaluateCalculator(RATE_ROWS, {}, {});
+rec('XR-02', 'Before the rate loads, the row and the formula wait for it', 'not loaded yet', rrNoFx.errors.rate, /not loaded yet/.test(rrNoFx.errors.rate || '') && rrNoFx.values.usd === null);
+const rrNoCur = evaluateCalculator([{ key: 'rate', label: 'Exchange rate', kind: 'rate' }], {}, { fx: 93 });
+rec('XR-03', 'Without currency boxes the Exchange rate row says what is missing', 'Local + Quote currency', rrNoCur.errors.rate, /Local currency/.test(rrNoCur.errors.rate || ''));
+const twoRates = checkCalculator([...RATE_ROWS, { key: 'rate2', label: 'Rate again', kind: 'rate' }]);
+rec('XR-04', 'Only one Exchange rate row is allowed', 'problem listed', twoRates.join(' | '), twoRates.some((p) => /Only one "Exchange rate"/.test(p)));
+rec('XR-05', 'A calculator with one Exchange rate row passes the check', 'no problems', checkCalculator(RATE_ROWS).join(' | ') || 'none', checkCalculator(RATE_ROWS).length === 0);
+
 const b = fs.readFileSync(path.join(here, '../../admin/src/data/formula.js'), 'utf8');
 rec('S-01', 'Admin Console and CRM use the same formula file', 'identical', a === b ? 'identical' : 'different — copy frontend/src/data/formula.js to admin/src/data/', a === b);
 

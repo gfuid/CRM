@@ -570,6 +570,27 @@ function CustomCalculator({ calc }) {
   const rate = fx.typed !== '' && Number(fx.typed) > 0 ? Number(fx.typed) : fx.rate;
   const { values, errors } = useMemo(() => evaluateCalculator(calc.rows, inputs, { fx: rate }), [calc.rows, inputs, rate]);
   const fmtNum = (v, d) => (v === null || v === undefined ? '—' : Number(v).toLocaleString('en-US', { maximumFractionDigits: d }));
+  /** The exchange-rate row: where the admin put an "Exchange rate" row, or under the Quote currency. */
+  const rateRow = (key, title) => (
+    <tr key={key} data-custom-fx>
+      <td className={`${sheetCell} text-[11px] text-slate-500`}>
+        {title ? <span className="block font-semibold text-slate-700 dark:text-slate-200 text-xs">{title}</span> : null}
+        {fx.status === 'loading' ? "Getting the live rate…"
+          : fx.status === 'error' && fx.typed === '' ? "The rate could not be loaded. Type the rate."
+          : fx.typed !== '' ? 'Your rate'
+          : `Exchange rate · ${fx.source === 'same currency' ? 'same currency' : rateLabel(fx.source, fx.updated_at)}`}
+        {fx.typed !== '' && fx.rate > 0 && <button type="button" onClick={() => setFx((f) => ({ ...f, typed: '' }))} className="ml-1 font-semibold text-emerald-700 cursor-pointer">use live rate</button>}
+      </td>
+      <td className={sheetInputCell}>
+        <div className="flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300 pl-2">
+          <span className="shrink-0">1 {cur.quote} =</span>
+          <input type="number" inputMode="decimal" step="any" aria-label={`Exchange rate, ${cur.local} for 1 ${cur.quote}`} value={fx.typed !== '' ? fx.typed : (fx.rate ? Math.round(fx.rate * 10000) / 10000 : '')}
+            onChange={(e) => setFx((f) => ({ ...f, typed: e.target.value }))} className={sheetInput} />
+          <span className="shrink-0 pr-2">{cur.local}</span>
+        </div>
+      </td>
+    </tr>
+  );
   return (
     <div data-custom-calculator={calc.name}>
       {calc.description && <p className="text-xs text-slate-500 mb-2">{calc.description}</p>}
@@ -583,6 +604,7 @@ function CustomCalculator({ calc }) {
         <tbody>
           {calc.rows.map((r) => {
             if (r.kind === 'heading') return <tr key={r.key}><td colSpan={2} className={`${sheetCell} bg-slate-100 dark:bg-slate-800 font-black`}>{r.label}</td></tr>;
+            if (r.kind === 'rate') return cur.local && cur.quote && cur.local !== cur.quote ? rateRow(r.key, r.label) : null;
             const note = [unitText(r.unit, cur), r.hint].filter(Boolean).join(' · ');
             const label = (
               <td className={`${sheetCell} ${r.kind === 'formula' && r.highlight ? 'font-bold' : ''}`}>
@@ -601,7 +623,8 @@ function CustomCalculator({ calc }) {
             }
             const val = Object.prototype.hasOwnProperty.call(inputs, r.key) ? inputs[r.key] : r.default;
             if (r.kind === 'currency') {
-              const showRate = r.role === 'quote' && cur.local && cur.quote && cur.local !== cur.quote;
+              // Without an "Exchange rate" row from the admin, the rate shows under the Quote currency
+              const showRate = r.role === 'quote' && cur.local && cur.quote && cur.local !== cur.quote && !calc.rows.some((x) => x.kind === 'rate');
               return (
                 <React.Fragment key={r.key}>
                   <tr data-custom-currency={r.role || 'local'}>
@@ -610,25 +633,7 @@ function CustomCalculator({ calc }) {
                       <CurrencySelect value={val} onChange={(v) => setInputs({ ...inputs, [r.key]: v })} label={r.label} className={`${sheetSelect} w-full text-right`} />
                     </td>
                   </tr>
-                  {showRate && (
-                    <tr data-custom-fx>
-                      <td className={`${sheetCell} text-[11px] text-slate-500`}>
-                        {fx.status === 'loading' ? "Getting the live rate…"
-                          : fx.status === 'error' && fx.typed === '' ? "The rate could not be loaded. Type the rate."
-                          : fx.typed !== '' ? 'Your rate'
-                          : `Exchange rate · ${fx.source === 'same currency' ? 'same currency' : rateLabel(fx.source, fx.updated_at)}`}
-                        {fx.typed !== '' && fx.rate > 0 && <button type="button" onClick={() => setFx((f) => ({ ...f, typed: '' }))} className="ml-1 font-semibold text-emerald-700 cursor-pointer">use live rate</button>}
-                      </td>
-                      <td className={sheetInputCell}>
-                        <div className="flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300 pl-2">
-                          <span className="shrink-0">1 {cur.quote} =</span>
-                          <input type="number" inputMode="decimal" step="any" aria-label={`Exchange rate, ${cur.local} for 1 ${cur.quote}`} value={fx.typed !== '' ? fx.typed : (fx.rate ? Math.round(fx.rate * 10000) / 10000 : '')}
-                            onChange={(e) => setFx((f) => ({ ...f, typed: e.target.value }))} className={sheetInput} />
-                          <span className="shrink-0 pr-2">{cur.local}</span>
-                        </div>
-                      </td>
-                    </tr>
-                  )}
+                  {showRate && rateRow(`fx-${r.key}`)}
                 </React.Fragment>
               );
             }

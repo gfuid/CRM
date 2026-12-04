@@ -211,7 +211,8 @@ const toNumber = (v) => {
 
 /**
  * Work out every row of a calculator.
- * rows: [{ key, kind: 'number' | 'select' | 'formula' | 'heading' | 'currency', default, options: [{ label, value }], formula, role }]
+ * rows: [{ key, kind: 'number' | 'select' | 'formula' | 'heading' | 'currency' | 'rate', default, options: [{ label, value }], formula, role }]
+ * A 'rate' row shows the exchange rate where the admin put it; its value is fx, so formulas may use it like fx.
  * inputs: { key: typed value (a currency code for a currency box) }
  * ctx:    { fx: today's rate, local currency for 1 quote currency } (the page loads it)
  * -> { values: { key: number | null }, errors: { key: message }, currency: { local, quote, fx } }
@@ -252,6 +253,11 @@ export const evaluateCalculator = (rows = [], inputs = {}, ctx = {}) => {
     let v = null;
     try {
       if (r.kind === 'heading' || r.kind === 'currency') v = null;
+      else if (r.kind === 'rate') {
+        if (!currency.local || !currency.quote) throw new Error('Add a "Local currency" and a "Quote currency" box for the exchange rate');
+        if (fx === null) throw new Error("Today's exchange rate is not loaded yet");
+        v = fx;
+      }
       else if (r.kind === 'formula') {
         v = evalTree(parseFormula(r.formula), resolve);
         if (!Number.isFinite(v)) throw new Error('The result is not a number');
@@ -287,6 +293,7 @@ export const checkCalculator = (rows = []) => {
       try { parseFormula(r.formula); } catch (err) { problems.push(`${where}: ${err.message}`); }
     }
   });
+  if ((rows || []).filter((r) => r.kind === 'rate').length > 1) problems.push('Only one "Exchange rate" row is allowed');
   ['local', 'quote'].forEach((role) => {
     if ((rows || []).filter((r) => r.kind === 'currency' && (r.role || 'local') === role).length > 1) {
       problems.push(`Only one "${role === 'local' ? 'Local' : 'Quote'} currency" box is allowed`);
