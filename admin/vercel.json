@@ -3,6 +3,19 @@
   "installCommand": "npm install",
   "outputDirectory": "dist",
   "framework": "vite",
+  "redirects": [
+    {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "crm-b2g7.vercel.app"
+        }
+      ],
+      "destination": "https://admin.travel-trade.co.in/:path*",
+      "permanent": true
+    }
+  ],
   "rewrites": [
     {
       "source": "/(.*)",
