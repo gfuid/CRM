@@ -95,8 +95,17 @@ export default function SheetEditor({ rows, setRows, fx, currencyPick: CurrencyP
     if (!editable(row, sel.c)) return;
     editingRef.current = { r: sel.r, c: sel.c };
     if (seed !== undefined) setDraft(seed);
-    setEditing(where);
+    // A formula can be long: type it in the wide formula bar, which wraps
+    const text = seed !== undefined ? seed : draft;
+    setEditing(where === 'cell' && sel.c === 'B' && String(text).trim().startsWith('=') ? 'bar' : where);
   };
+  // The formula bar grows with long formulas (up to 8 lines, then it scrolls)
+  useLayoutEffect(() => {
+    const el = barRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
+  });
   // Focus the cell / bar in the same frame, so fast typing after the first key is not lost
   useLayoutEffect(() => {
     if (!editing) return;
@@ -212,8 +221,9 @@ export default function SheetEditor({ rows, setRows, fx, currencyPick: CurrencyP
       <div className="flex items-stretch border-b border-slate-300 text-xs">
         <div className="w-14 shrink-0 flex items-center justify-center border-r border-slate-300 font-mono font-bold text-slate-600 bg-slate-50" data-sheet-namebox>{row ? `${sel.c}${sel.r + 1}` : ''}</div>
         <div className="px-2 flex items-center border-r border-slate-300 italic font-serif text-slate-500 select-none">fx</div>
-        <input
+        <textarea
           ref={barRef}
+          rows={1}
           value={barValue}
           disabled={barDisabled}
           onFocus={() => { if (!editing) { editingRef.current = { r: sel.r, c: sel.c }; setEditing('bar'); setDraft(cellText(row, sel.c, rows)); } }}
@@ -221,7 +231,8 @@ export default function SheetEditor({ rows, setRows, fx, currencyPick: CurrencyP
           onKeyDown={onEditKey}
           onBlur={() => { if (editing === 'bar') setTimeout(() => { if (document.activeElement !== barRef.current && document.activeElement !== cellRef.current) commit(); }, 120); }}
           placeholder={barDisabled ? (row && row.kind === 'heading' ? 'A heading has no value' : row ? 'Set it in Row settings below' : '') : sel.c === 'A' ? 'Name of the row' : 'A number, or = to start a formula, e.g. =B3*1000'}
-          className="flex-1 px-2 py-1.5 font-mono focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
+          className="flex-1 px-2 py-1.5 font-mono leading-5 resize-none overflow-y-auto [overflow-wrap:anywhere] focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
+          style={{ maxHeight: '10.5rem' }}
           aria-label="Formula bar"
           data-sheet-bar
         />
@@ -239,10 +250,10 @@ export default function SheetEditor({ rows, setRows, fx, currencyPick: CurrencyP
 
       {/* Grid */}
       <div ref={gridRef} tabIndex={0} onKeyDown={onGridKey} className="overflow-auto max-h-[60vh] focus:outline-none" data-sheet-grid>
-        <table className="w-full border-collapse text-xs select-none">
+        <table className="w-full table-fixed border-collapse text-xs select-none">
           <thead className="sticky top-0 z-10">
             <tr className="bg-slate-100 text-slate-500">
-              <th className="w-10 border border-slate-300" />
+              <th className="w-12 border border-slate-300" />
               <th className="border border-slate-300 font-semibold py-1">A <span className="font-normal text-slate-400">· Particulars</span></th>
               <th className="border border-slate-300 font-semibold py-1 w-[42%]">B <span className="font-normal text-slate-400">· Value / formula</span></th>
             </tr>
@@ -280,7 +291,9 @@ export default function SheetEditor({ rows, setRows, fx, currencyPick: CurrencyP
                       onDoubleClick={() => { select(i, 'B'); if (r.kind === 'number' || r.kind === 'formula') setTimeout(() => startEdit('cell', cellText(r, 'B', rows)), 0); }}
                       data-sheet-cell={`B${i + 1}`}>
                       {editing === 'cell' && isSel('B') ? (
-                        <input ref={cellRef} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={onEditKey} onBlur={() => setTimeout(() => { if (document.activeElement !== barRef.current && document.activeElement !== cellRef.current) commit(); }, 120)} className="w-full bg-white px-1 -mx-1 text-left font-mono focus:outline-none" aria-label={`B${i + 1}`} />
+                        <input ref={cellRef} value={draft} onChange={(e) => { setDraft(e.target.value); if (e.target.value.trim().startsWith('=')) setEditing('bar'); }} onKeyDown={onEditKey} onBlur={() => setTimeout(() => { if (document.activeElement !== barRef.current && document.activeElement !== cellRef.current) commit(); }, 120)} className="w-full bg-white px-1 -mx-1 text-left font-mono focus:outline-none" aria-label={`B${i + 1}`} />
+                      ) : editing === 'bar' && isSel('B') && draft.trim().startsWith('=') ? (
+                        <span className="block truncate text-left font-mono text-[11px] text-indigo-700" title={draft}>✎ {draft}</span>
                       ) : bCell(r, i)}
                     </td>
                   )}
