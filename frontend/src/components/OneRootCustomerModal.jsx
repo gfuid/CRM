@@ -945,6 +945,8 @@ function OneRootCustomerModalContent({ isOpen, onClose, lead, onSave, onDelete, 
                 <input
                   type="number"
                   min="0"
+                  step="any"
+                  inputMode="decimal"
                   value={price}
                   onChange={(e) => setPrice(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-xs"

@@ -3494,13 +3494,15 @@ export default function Leads() {
                   <input
                     type="number"
                     min="0"
-                    placeholder="e.g. 50000"
+                    step="any"
+                    inputMode="decimal"
+                    placeholder="e.g. 50000 or 5.88"
                     value={form.price}
                     onChange={(e) => setForm({ ...form, price: e.target.value })}
-                    className="w-full px-3.5 py-2 text-xs bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 focus:outline-none"
+                    className="w-full px-3.5 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 focus:outline-none text-slate-900 dark:text-white"
                   />
                   <span className="text-[10px] text-slate-400 mt-1 block">
-                    US Dollars: ${(Number(form.price) || 0).toLocaleString('en-US')}
+                    US Dollars: ${(Number(form.price) || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}
                   </span>
                 </div>}
               </div>

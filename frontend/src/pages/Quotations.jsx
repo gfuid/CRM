@@ -189,7 +189,7 @@ function Editor({ initial, onClose, onSaved, setBanner }) {
                 <td className="pr-2 py-1"><input className={input} value={it.description} onChange={(e) => setItem(i, { description: e.target.value })} aria-label={`Product ${i + 1}`} /></td>
                 <td className="pr-2 py-1"><input className={input} value={it.specs || ''} onChange={(e) => setItem(i, { specs: e.target.value })} placeholder="Grade, moisture…" /></td>
                 <td className="pr-2 py-1"><input className={input} value={it.hs_code || ''} onChange={(e) => setItem(i, { hs_code: e.target.value })} /></td>
-                <td className="pr-2 py-1"><input type="number" min="0" className={input} value={it.qty} onChange={(e) => setItem(i, { qty: e.target.value })} aria-label={`Quantity ${i + 1}`} /></td>
+                <td className="pr-2 py-1"><input type="number" min="0" step="any" inputMode="decimal" className={input} value={it.qty} onChange={(e) => setItem(i, { qty: e.target.value })} aria-label={`Quantity ${i + 1}`} /></td>
                 <td className="pr-2 py-1"><select className={input} value={it.unit} onChange={(e) => setItem(i, { unit: e.target.value })}>{[...new Set([it.unit, ...UNITS])].map((u) => <option key={u}>{u}</option>)}</select></td>
                 <td className="pr-2 py-1"><input type="number" min="0" step="0.01" className={input} value={it.rate} onChange={(e) => setItem(i, { rate: e.target.value })} aria-label={`Rate ${i + 1}`} /></td>
                 <td className="py-1 text-right font-semibold tabular-nums pt-3">{money((Number(it.qty) || 0) * (Number(it.rate) || 0), d.currency)}</td>
