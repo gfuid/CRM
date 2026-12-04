@@ -5,6 +5,9 @@ const { authenticate } = require('../middlewares/auth.middleware');
 const { enforceStorageQuota } = require('../utils/usage');
 const asyncHandler = require('../utils/asyncHandler');
 
+// Public: which live exchange-rate source answers right now (no customer data; cached 1 minute)
+router.get('/fx/status', asyncHandler(shipping.fxStatus));
+
 router.use(authenticate);
 
 router.get('/', asyncHandler(shipping.listSheets));

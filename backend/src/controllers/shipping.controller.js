@@ -9,7 +9,7 @@ const ApiResponse = require('../utils/apiResponse');
 const { dataStore, generateId, dbSync } = require('../repositories/dataStore');
 const { isOwnerUser, isSuperAdmin } = require('../utils/access');
 const { upgradeSheet, quotePerTon } = require('../utils/shippingQuote');
-const { getLiveRate } = require('../utils/fxRates');
+const { getLiveRate, liveStatus } = require('../utils/fxRates');
 
 // Costs, profit and commissions (plus the fields of sheets saved before 2026-11-16)
 const MONEY_KEYS = ['price_per_kg', 'transport_per_kg', 'costs', 'profit_pct', 'commission', 'tax_pct',
@@ -178,4 +178,11 @@ const getFxRate = async (req, res) => {
   }
 };
 
-module.exports = { MONEY_KEYS, listSheets, saveSheet, deleteSheet, saveSettings, getFxRate };
+let statusCache = null;
+/** GET /shipping/fx/status: which live source works from this server (USD→INR), checked at most once a minute. */
+const fxStatus = async (req, res) => {
+  if (!statusCache || Date.now() - statusCache.at > 60000) statusCache = { at: Date.now(), sources: await liveStatus('USD', 'INR') };
+  return ApiResponse.success(res, { pair: 'USD/INR', checked_at: new Date(statusCache.at).toISOString(), sources: statusCache.sources });
+};
+
+module.exports = { MONEY_KEYS, listSheets, saveSheet, deleteSheet, saveSettings, getFxRate, fxStatus };

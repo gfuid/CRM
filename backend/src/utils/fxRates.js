@@ -1,10 +1,11 @@
 /**
- * Exchange rates for the price calculator (like Google's currency converter).
+ * Exchange rates for the price calculator (like Google's currency converter), for every currency pair.
  *
- * getLiveRate(from, to): the live market rate from Yahoo Finance (free, no key, updated every few minutes while
- * the currency market is open), kept 5 minutes per pair. If Yahoo cannot be reached it falls back to getRates.
+ * getLiveRate(from, to): the live mid-market rate, kept 5 minutes per pair. It asks, in order,
+ *   Wise (wise.com/rates/live, the rate Google also shows), Yahoo Finance, Coinbase; the first good answer wins.
+ *   If none can be reached it falls back to getRates (marked "daily").
  * getRates(base): ExchangeRate-API open access (https://www.exchangerate-api.com, free, no key, updated once a day),
- * kept 6 hours per base currency.
+ *   kept 6 hours per base currency.
  */
 const CACHE_MS = 6 * 3600 * 1000;
 const cache = new Map(); // base -> { at, data }
@@ -13,7 +14,10 @@ const fetchJson = async (url, ms = 8000) => {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), ms);
   try {
-    const res = await fetch(url, { signal: ctrl.signal, headers: { Accept: 'application/json' } });
+    const res = await fetch(url, {
+      signal: ctrl.signal,
+      headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 TravelTradeCRM' },
+    });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.json();
   } finally {
@@ -47,13 +51,57 @@ const getRates = async (base = 'USD', { fetcher = fetchJson, now = Date.now() } 
 
 const LIVE_MS = 5 * 60 * 1000;
 const liveCache = new Map(); // "USDINR" -> { at, data }
-const yahooUrl = (from, to) => `${process.env.FX_LIVE_BASE || 'https://query1.finance.yahoo.com'}/v8/finance/chart/${from}${to}=X?range=1d&interval=1d`;
+
+/** Live sources, tried in order. parse(json, from, to) -> { rate, time (ms) } or null. */
+const LIVE_SOURCES = [
+  {
+    name: 'Wise',
+    label: 'Wise (live mid-market rate)',
+    url: (f, t) => `${process.env.FX_WISE_BASE || 'https://wise.com'}/rates/live?source=${f}&target=${t}`,
+    link: (f, t) => `https://wise.com/currency-converter/${f.toLowerCase()}-to-${t.toLowerCase()}-rate`,
+    parse: (j) => (j && Number(j.value) > 0 ? { rate: Number(j.value), time: Number(j.time) || null } : null),
+  },
+  {
+    name: 'Yahoo',
+    label: 'Yahoo Finance (live market rate)',
+    url: (f, t) => `${process.env.FX_LIVE_BASE || 'https://query2.finance.yahoo.com'}/v8/finance/chart/${f}${t}=X?range=1d&interval=1d`,
+    link: (f, t) => `https://finance.yahoo.com/quote/${f}${t}=X`,
+    parse: (j) => {
+      const m = j && j.chart && j.chart.result && j.chart.result[0] && j.chart.result[0].meta;
+      return m && Number(m.regularMarketPrice) > 0 ? { rate: Number(m.regularMarketPrice), time: m.regularMarketTime ? m.regularMarketTime * 1000 : null } : null;
+    },
+  },
+  {
+    name: 'Coinbase',
+    label: 'Coinbase (live rate)',
+    url: (f) => `${process.env.FX_COINBASE_BASE || 'https://api.coinbase.com'}/v2/exchange-rates?currency=${f}`,
+    link: () => 'https://www.coinbase.com/converter',
+    parse: (j, f, t) => {
+      const v = j && j.data && j.data.rates && Number(j.data.rates[t]);
+      return v > 0 ? { rate: v, time: null } : null;
+    },
+  },
+];
+
+/** One source for one pair; small rates (e.g. INR→USD 0.0108) are taken as 1 ÷ the opposite pair for full precision. */
+const askSource = async (src, f, t, fetcher) => {
+  const got = src.parse(await fetcher(src.url(f, t)), f, t);
+  if (!got || !Number.isFinite(got.rate)) return null;
+  let { rate } = got;
+  if (rate < 1) {
+    try {
+      const back = src.parse(await fetcher(src.url(t, f)), t, f);
+      if (back && back.rate > 1 && Math.abs(1 / back.rate - rate) / rate < 0.05) rate = 1 / back.rate;
+    } catch { /* keep the direct rate */ }
+  }
+  return { rate, time: got.time };
+};
 
 /**
  * Live rate for one pair: { from, to, rate, updated_at, source, source_url, live: true }.
- * Falls back to the daily table ({ ..., live: false }); throws only when neither can be reached.
+ * Falls back to the daily table ({ ..., live: false }); throws only when nothing can be reached.
  */
-const getLiveRate = async (from = 'USD', to = 'INR', { fetcher = fetchJson, now = Date.now() } = {}) => {
+const getLiveRate = async (from = 'USD', to = 'INR', { fetcher = fetchJson, now = Date.now(), sources = LIVE_SOURCES } = {}) => {
   const f = String(from || 'USD').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
   const t = String(to || 'INR').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
   if (f.length !== 3 || t.length !== 3) throw new Error('Unknown currency');
@@ -61,38 +109,35 @@ const getLiveRate = async (from = 'USD', to = 'INR', { fetcher = fetchJson, now 
   const key = f + t;
   const hit = liveCache.get(key);
   if (hit && now - hit.at < LIVE_MS) return hit.data;
-  try {
-    const raw = await fetcher(yahooUrl(f, t));
-    const meta = raw && raw.chart && raw.chart.result && raw.chart.result[0] && raw.chart.result[0].meta;
-    let rate = meta && Number(meta.regularMarketPrice);
-    if (!rate || !Number.isFinite(rate) || rate <= 0) throw new Error('No live rate');
-    // Small rates (e.g. INR→USD 0.0108) come with only 4 decimals: take 1 ÷ the opposite pair instead
-    if (rate < 1) {
-      try {
-        const inv = await fetcher(yahooUrl(t, f));
-        const im = inv && inv.chart && inv.chart.result && inv.chart.result[0] && inv.chart.result[0].meta;
-        const back = im && Number(im.regularMarketPrice);
-        if (back && Number.isFinite(back) && back > 1 && Math.abs(1 / back - rate) / rate < 0.05) rate = 1 / back;
-      } catch { /* keep the direct rate */ }
-    }
-    const data = {
-      from: f, to: t, rate,
-      updated_at: meta.regularMarketTime ? new Date(meta.regularMarketTime * 1000).toISOString() : new Date(now).toISOString(),
-      source: 'Yahoo Finance (live market rate)',
-      source_url: `https://finance.yahoo.com/quote/${key}=X`,
-      live: true,
-    };
-    liveCache.set(key, { at: now, data });
-    return data;
-  } catch (err) {
-    if (hit) return { ...hit.data, stale: true };
-    const table = await getRates(f, { fetcher, now });
-    const rate = table.rates[t];
-    if (!rate) throw new Error(`No rate for ${f} to ${t}`);
-    return { from: f, to: t, rate, updated_at: table.updated_at, source: `${table.source} (daily rate)`, source_url: table.source_url, live: false, stale: Boolean(table.stale) };
+  for (const src of sources) {
+    try {
+      const got = await askSource(src, f, t, fetcher);
+      if (!got) continue;
+      const data = {
+        from: f, to: t, rate: got.rate,
+        updated_at: new Date(got.time && got.time <= now + 60000 ? got.time : now).toISOString(),
+        source: src.label, source_url: src.link(f, t), live: true,
+      };
+      liveCache.set(key, { at: now, data });
+      return data;
+    } catch { /* try the next source */ }
   }
+  if (hit) return { ...hit.data, stale: true };
+  const table = await getRates(f, { fetcher, now });
+  const rate = table.rates[t];
+  if (!rate) throw new Error(`No rate for ${f} to ${t}`);
+  return { from: f, to: t, rate, updated_at: table.updated_at, source: `${table.source} (daily rate)`, source_url: table.source_url, live: false, stale: Boolean(table.stale) };
+};
+
+/** Which live source answers right now (for the status check). */
+const liveStatus = async (from = 'USD', to = 'INR', { fetcher = fetchJson } = {}) => {
+  const out = [];
+  for (const src of LIVE_SOURCES) {
+    try { const g = await askSource(src, from, to, fetcher); out.push({ source: src.name, ok: Boolean(g), rate: g ? g.rate : null }); } catch (e) { out.push({ source: src.name, ok: false, error: String(e.message).slice(0, 60) }); }
+  }
+  return out;
 };
 
 const clearRates = () => { cache.clear(); liveCache.clear(); };
 
-module.exports = { getRates, getLiveRate, clearRates };
+module.exports = { getRates, getLiveRate, liveStatus, clearRates, LIVE_SOURCES };
