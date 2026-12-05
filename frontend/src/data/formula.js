@@ -183,7 +183,8 @@ export const makeKey = (label, taken = []) => {
 
 /* ---------------- currency boxes ---------------- */
 // A "currency" row only picks a currency (no number): role 'local' = the values typed are in it,
-// role 'quote' = the results are shown in it. `fx` in a formula is the rate between the two.
+// role 'quote' = the results are shown in it. `fx` in a formula is the rate between the two;
+// a currency box used in a formula (=B9 / B3) means the same rate.
 export const FX = 'fx';
 const code = (v, fallback) => {
   const c = String(v || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
@@ -241,7 +242,12 @@ export const evaluateCalculator = (rows = [], inputs = {}, ctx = {}) => {
       if (m) entry = list[Number(m[1]) - 1] ? { r: list[Number(m[1]) - 1] } : null;
     }
     if (!entry) throw new Error(`Unknown box "${name}"`);
-    if (entry.r.kind === 'currency') throw new Error(`"${entry.r.label || entry.r.key}" only picks a currency; use fx for the exchange rate`);
+    if (entry.r.kind === 'currency') {
+      // A currency cell in a formula (=B9 / B3) means today's exchange rate, same as fx
+      if (!currency.local || !currency.quote) throw new Error('Add a "Local currency" and a "Quote currency" box to use the exchange rate');
+      if (fx === null) throw new Error("Today's exchange rate is not loaded yet");
+      return fx;
+    }
     const v = compute(entry.r);
     if (v === null) throw new Error(`"${entry.r.label || entry.r.key}" has no value`);
     return v;

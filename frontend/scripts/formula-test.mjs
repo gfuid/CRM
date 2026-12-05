@@ -84,8 +84,23 @@ const same = evaluateCalculator(CUR_ROWS, { quote_currency: 'INR' });
 rec('X-03', 'Same local and quote currency: fx = 1 (no rate needed)', '13668.0', same.values.fob?.toFixed(1), near(same.values.fob, 13668, 0.05));
 const aed = currencyOf(CUR_ROWS, { local_currency: 'AED', quote_currency: 'eur' });
 rec('X-04', 'Chosen currencies are read (any case), units use them', 'AED EUR EUR/MT', `${aed.local} ${aed.quote} ${unitText('{quote}/MT', aed)}`, aed.local === 'AED' && aed.quote === 'EUR' && unitText('{quote}/MT', aed) === 'EUR/MT');
-const curBad = evaluateCalculator(BAD_ROWS, {}, { fx: 95 }).errors.bad || '';
-rec('X-05', 'A currency box has no number; using its name in a formula points to fx', 'use fx', curBad, /use fx/.test(curBad));
+const curRef = evaluateCalculator(BAD_ROWS, {}, { fx: 95 });
+rec('X-05', 'A currency box used in a formula means the live rate (like fx)', '190', String(curRef.values.bad), curRef.values.bad === 190 && !curRef.errors.bad);
+// The owner's sheet: =(((B5+B6)*B4+B7/B1)*B8%+((B5+B6)*B4+B7/B1))/B3 with the USD cell instead of a typed 95
+const OWNER = [
+  { key: 'tons', label: 'Total Ton in a container', kind: 'number', default: 28 },
+  { key: 'local_currency', label: 'Local value in currency', kind: 'currency', role: 'local', default: 'INR' },
+  { key: 'quote_currency', label: 'Share quote in currency', kind: 'currency', role: 'quote', default: 'USD' },
+  { key: 'unit', label: 'Need quote in Ton/kg', kind: 'number', default: 1000 },
+  { key: 'price', label: 'Per unit price', kind: 'number', default: 34 },
+  { key: 'transport', label: 'Local transportation', kind: 'number', default: 1 },
+  { key: 'clearance', label: 'Clearance per container', kind: 'number', default: 60000 },
+  { key: 'profit', label: 'Profit in %', kind: 'number', default: 1 },
+  { key: 'fob', label: 'FOB', kind: 'formula', formula: '(((((price+transport)*unit)+(clearance/tons))*profit%)+(((price+transport)*unit)+(clearance/tons))) / quote_currency' },
+];
+const own = evaluateCalculator(OWNER, {}, { fx: 92.9882 });
+rec('XC-01', 'Owner sheet: FOB divided by the USD cell uses the live rate (37514.29 / 92.9882)', '403.43', own.values.fob?.toFixed(2), near(own.values.fob, 37514.2857 / 92.9882));
+rec('XC-02', 'Same sheet with INR -> INR divides by 1', '37514.29', evaluateCalculator(OWNER, { quote_currency: 'INR' }, { fx: 92.9882 }).values.fob?.toFixed(2), near(evaluateCalculator(OWNER, { quote_currency: 'INR' }, { fx: 92.9882 }).values.fob, 37514.2857));
 const noBoxes = checkCalculator([{ key: 'a', label: 'A', kind: 'number', default: 1 }, { key: 'b', label: 'B', kind: 'formula', formula: 'a / fx' }]);
 rec('X-06', 'fx without the two currency boxes is refused before saving', 'Add a "Local currency"', noBoxes[0] || 'none', /Local currency/.test(noBoxes[0] || ''));
 const twoLocal = checkCalculator([...CUR_ROWS, { key: 'local2', label: 'Local 2', kind: 'currency', role: 'local', default: 'AED' }]);

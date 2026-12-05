@@ -199,7 +199,16 @@ export default function SheetEditor({ rows, setRows, fx, currencyPick: CurrencyP
       return <span className="font-semibold tabular-nums">1 {cur.quote} = {fx ? fmt(fx, 4) : '…'} {cur.local} <span className="text-[10px] font-normal text-slate-500">live</span></span>;
     }
     if (r.kind === 'select') return <span className="font-semibold">{((r.options || []).find((o) => String(o.value) === String(r.default)) || (r.options || [])[0] || {}).label || 'Choose'} ▾</span>;
-    if (r.kind === 'currency') return <span className="font-semibold">{r.default || (r.role === 'quote' ? 'USD' : 'INR')} ▾ <span className="text-[10px] font-normal text-slate-500">{r.role === 'quote' ? 'quote' : 'local'}</span></span>;
+    if (r.kind === 'currency') {
+      // The quote row also shows today's rate: using this cell in a formula (=B9 / B3) divides by it
+      const rate = r.role === 'quote' && cur.local && cur.quote ? (cur.local === cur.quote ? 1 : fx) : null;
+      return (
+        <span className="font-semibold" title="In a formula this cell means today's exchange rate (same as fx)">
+          {r.default || (r.role === 'quote' ? 'USD' : 'INR')} ▾ <span className="text-[10px] font-normal text-slate-500">{r.role === 'quote' ? 'quote' : 'local'}</span>
+          {rate ? <span className="ml-1 text-[10px] font-normal text-amber-800 tabular-nums">= {fmt(rate, 4)} {cur.local}</span> : null}
+        </span>
+      );
+    }
     return <span className="tabular-nums">{r.default === '' || r.default === undefined ? '' : fmt(r.default, 6)}</span>;
   };
   const bBg = (r) => (r.kind === 'formula' ? (errors[r.key] && !/divide by 0|has no value/i.test(errors[r.key]) ? 'bg-rose-50' : 'bg-[#d9ead3]') : r.kind === 'heading' ? 'bg-slate-100' : r.kind === 'currency' || r.kind === 'rate' ? 'bg-amber-50' : 'bg-[#dbe7fb]');
@@ -320,7 +329,7 @@ export default function SheetEditor({ rows, setRows, fx, currencyPick: CurrencyP
                     ['formula', 'Formula', 'bg-emerald-50 border-emerald-200 text-emerald-800', 'A result worked out from other rows'],
                     ['select', 'Dropdown', 'bg-slate-50 border-slate-200 text-slate-700', 'People pick one of your choices'],
                     ['heading', 'Heading', 'bg-slate-50 border-slate-200 text-slate-700', 'A title row'],
-                    ['currency', 'Currency', 'bg-amber-50 border-amber-200 text-amber-800', 'Pick a currency. Add a Local and a Quote one, then use fx (live rate) in formulas'],
+                    ['currency', 'Currency', 'bg-amber-50 border-amber-200 text-amber-800', 'Pick a currency. Add a Local and a Quote one; in a formula, click the currency cell (or type fx) for the live rate'],
                     ['rate', 'Exchange rate', 'bg-amber-50 border-amber-200 text-amber-800', 'Shows "1 USD = 92.97 INR" (live) exactly here. Without this row it shows under the Quote currency'],
                   ].map(([kind, text, cls, tip]) => (
                     <button key={kind} type="button" title={tip} onClick={() => insertRow(rows.length, kind)} className={`px-2 py-0.5 rounded-md border text-[11px] font-bold cursor-pointer flex items-center gap-0.5 ${cls}`} data-sheet-add-kind={kind}><Plus size={11} /> {text}</button>
