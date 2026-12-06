@@ -221,7 +221,34 @@ export default function SheetEditor({ rows, setRows, fx, currencyPick: CurrencyP
         </span>
       );
     }
-    return <span className="tabular-nums">{r.default === '' || r.default === undefined ? '' : fmt(r.default, 6)}</span>;
+    const num = <span className="tabular-nums">{r.default === '' || r.default === undefined ? '' : fmt(r.default, 6)}</span>;
+    if (r.kind !== 'number' || formulaMode) return num;
+    // Weight unit right in the cell: people in the CRM then get a MT / Kg / Quintal / Lbs dropdown here,
+    // and their value is changed to this unit before the formulas run
+    const unitVal = r.measure ? `${r.measure}:${r.base_unit || 'MT'}` : '';
+    return (
+      <span className="flex items-center justify-end gap-1.5">
+        {num}
+        <span onMouseDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+          <select
+            value={unitVal}
+            aria-label={`${r.label || 'Row'} unit`}
+            title="Weight unit: people can then type this value in MT, Kg, Quintal or Lbs"
+            onChange={(e) => { const [m, u] = e.target.value.split(':'); update(i, m ? { measure: m, base_unit: u } : { measure: undefined, base_unit: undefined }); }}
+            className={`rounded px-1 py-0.5 text-[11px] cursor-pointer border ${r.measure ? 'bg-white border-blue-300 font-semibold text-slate-800' : 'bg-transparent border-slate-300 text-slate-400'}`}
+            data-sheet-cell-unit={r.key}
+          >
+            <option value="">unit ▾</option>
+            <optgroup label="Weight">
+              {WEIGHT_UNITS.map((u) => <option key={`w${u.code}`} value={`weight:${u.code}`}>{u.label}</option>)}
+            </optgroup>
+            <optgroup label="Price per weight">
+              {WEIGHT_UNITS.map((u) => <option key={`p${u.code}`} value={`per_weight:${u.code}`}>per {u.label}</option>)}
+            </optgroup>
+          </select>
+        </span>
+      </span>
+    );
   };
   const bBg = (r) => (r.kind === 'formula' ? (errors[r.key] && !/divide by 0|has no value/i.test(errors[r.key]) ? 'bg-rose-50' : 'bg-[#d9ead3]') : r.kind === 'heading' ? 'bg-slate-100' : r.kind === 'currency' || r.kind === 'rate' ? 'bg-amber-50' : 'bg-[#dbe7fb]');
 
