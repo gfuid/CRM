@@ -7,7 +7,9 @@
  * GOOGLE_OAUTH_DIALOG / GOOGLE_TOKEN_URL / GOOGLE_CAL_API / GOOGLE_USERINFO_URL / GOOGLE_REVOKE_URL can point to a fake server in tests.
  */
 
-const SCOPES = ['openid', 'email', 'https://www.googleapis.com/auth/calendar.events'];
+// calendarlist.readonly: the names of the person's calendars, so they can choose which ones the CRM reads
+const LIST_SCOPE = 'https://www.googleapis.com/auth/calendar.calendarlist.readonly';
+const SCOPES = ['openid', 'email', 'https://www.googleapis.com/auth/calendar.events', LIST_SCOPE];
 /** Private marker on every event the CRM creates, so they are never read back as the person's own events. */
 const CRM_MARK = 'ttcrm';
 
@@ -113,13 +115,13 @@ const api = async (token, method, path, body) => {
  * in the same shape as the iCal reader: { uid, title, location, all_day, start, end }.
  * Events the CRM made are left out.
  */
-const listEvents = async (token, fromIso, toIso, max = 1500) => {
+const listEvents = async (token, fromIso, toIso, max = 1500, calendarId = 'primary') => {
   const out = [];
   let pageToken = '';
   for (let page = 0; page < 10 && out.length < max; page += 1) {
     const q = new URLSearchParams({ timeMin: fromIso, timeMax: toIso, singleEvents: 'true', orderBy: 'startTime', maxResults: '500', showDeleted: 'false' });
     if (pageToken) q.set('pageToken', pageToken);
-    const j = await api(token, 'GET', `/calendars/primary/events?${q.toString()}`);
+    const j = await api(token, 'GET', `/calendars/${encodeURIComponent(calendarId)}/events?${q.toString()}`);
     for (const ev of j.items || []) {
       if (ev.status === 'cancelled') continue;
       if (ev.extendedProperties && ev.extendedProperties.private && ev.extendedProperties.private[CRM_MARK]) continue;
@@ -155,12 +157,33 @@ const deleteEvent = async (token, id) => {
  * Google sends the channel id and our secret token back as X-Goog-Channel-ID / X-Goog-Channel-Token headers.
  * Returns { resourceId, expiration } (expiration in ms since 1970, as a string).
  */
-const watchEvents = async (token, { id, address, secret, ttlSec }) => api(token, 'POST', '/calendars/primary/events/watch', {
+const watchEvents = async (token, { id, address, secret, ttlSec, calendarId = 'primary' }) => api(token, 'POST', `/calendars/${encodeURIComponent(calendarId)}/events/watch`, {
   id, type: 'web_hook', address, token: secret, params: { ttl: String(ttlSec) },
 });
 /** Stop a watch channel (never throws: an expired or unknown channel is fine). */
 const stopChannel = async (token, id, resourceId) => {
   try { await api(token, 'POST', '/channels/stop', { id, resourceId }); } catch { /* already gone */ }
+};
+
+/**
+ * The person's calendars (needs LIST_SCOPE): [{ id, name, primary, color }]. The main calendar has id 'primary'.
+ */
+const listCalendars = async (token) => {
+  const out = [];
+  let pageToken = '';
+  for (let page = 0; page < 5; page += 1) {
+    const q = new URLSearchParams({ minAccessRole: 'reader', maxResults: '250' });
+    if (pageToken) q.set('pageToken', pageToken);
+    const j = await api(token, 'GET', `/users/me/calendarList?${q.toString()}`);
+    for (const c of j.items || []) {
+      if (c.deleted || c.hidden) continue;
+      out.push({ id: c.primary ? 'primary' : String(c.id || '').slice(0, 300), name: String(c.summaryOverride || c.summary || c.id || 'Calendar').slice(0, 120), primary: Boolean(c.primary), color: /^#[0-9a-f]{6}$/i.test(c.backgroundColor || '') ? c.backgroundColor : '' });
+    }
+    pageToken = j.nextPageToken || '';
+    if (!pageToken) break;
+  }
+  out.sort((a, b) => (b.primary - a.primary) || a.name.localeCompare(b.name));
+  return out;
 };
 
 const revoke = async (refreshToken) => {
@@ -169,4 +192,4 @@ const revoke = async (refreshToken) => {
   } catch { /* the token is deleted on our side anyway */ }
 };
 
-module.exports = { ready, loginUrl, exchangeCode, accessToken, emailOf, listEvents, insertEvent, patchEvent, deleteEvent, watchEvents, stopChannel, revoke, CRM_MARK, SCOPES };
+module.exports = { ready, loginUrl, exchangeCode, accessToken, emailOf, listEvents, insertEvent, patchEvent, deleteEvent, watchEvents, stopChannel, listCalendars, revoke, CRM_MARK, SCOPES, LIST_SCOPE };

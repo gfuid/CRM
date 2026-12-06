@@ -142,6 +142,24 @@ const twoRates = checkCalculator([...RATE_ROWS, { key: 'rate2', label: 'Rate aga
 rec('XR-04', 'Only one Exchange rate row is allowed', 'problem listed', twoRates.join(' | '), twoRates.some((p) => /Only one "Exchange rate"/.test(p)));
 rec('XR-05', 'A calculator with one Exchange rate row passes the check', 'no problems', checkCalculator(RATE_ROWS).join(' | ') || 'none', checkCalculator(RATE_ROWS).length === 0);
 
+// Unit dropdown: what is typed in another unit is converted to the unit the formulas expect
+const U_ROWS = [
+  { key: 'qty', label: 'Quantity', kind: 'number', default: 25, measure: 'weight', base_unit: 'MT' },
+  { key: 'price', label: 'Price', kind: 'number', default: 10, measure: 'per_weight', base_unit: 'KG' },
+  { key: 'total', label: 'Total', kind: 'formula', formula: 'qty * 1000 * price' },
+];
+const u0 = evaluateCalculator(U_ROWS, {}, {});
+const u1 = evaluateCalculator(U_ROWS, { qty: 25000, qty__unit: 'KG' }, {});
+const u2 = evaluateCalculator(U_ROWS, { price: 10000, price__unit: 'MT' }, {});
+const u3 = evaluateCalculator(U_ROWS, { qty: 250, qty__unit: 'QTL' }, {});
+const u4 = evaluateCalculator(U_ROWS, { qty: 55115.5655, qty__unit: 'LB' }, {});
+rec('U-01', 'Unit left as it is: same result as before', 'qty 25, total 250000', `qty ${u0.values.qty}, total ${u0.values.total}`, u0.values.qty === 25 && u0.values.total === 250000);
+rec('U-02', '25000 typed in Kg = 25 MT for the formulas', 'qty 25, total 250000', `qty ${u1.values.qty}, total ${u1.values.total}`, near(u1.values.qty, 25) && near(u1.values.total, 250000));
+rec('U-03', 'Price 10000 per MT = 10 per kg for the formulas', 'price 10, total 250000', `price ${u2.values.price}, total ${u2.values.total}`, near(u2.values.price, 10) && near(u2.values.total, 250000));
+rec('U-04', '250 Quintal = 25 MT; 55115.57 Lbs = 25 MT', '25 / 25', `${u3.values.qty} / ${u4.values.qty?.toFixed(4)}`, near(u3.values.qty, 25) && near(u4.values.qty, 25, 0.0001));
+const uBad = evaluateCalculator(U_ROWS, { qty: 25, qty__unit: 'BOGUS' }, {});
+rec('U-05', 'An unknown unit is ignored (row unit used)', 'qty 25', uBad.values.qty, uBad.values.qty === 25);
+
 const b = fs.readFileSync(path.join(here, '../../admin/src/data/formula.js'), 'utf8');
 rec('S-01', 'Admin Console and CRM use the same formula file', 'identical', a === b ? 'identical' : 'different — copy frontend/src/data/formula.js to admin/src/data/', a === b);
 

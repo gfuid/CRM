@@ -238,6 +238,76 @@ function SecretAddressSteps({ connected }) {
   );
 }
 
+/** Which of my Google calendars show in the CRM (each person chooses; the main one until they do). */
+function GoogleCalendarPicker({ isOwner, onSignIn, onSaved, busy: outerBusy }) {
+  const [list, setList] = useState(null);
+  const [canList, setCanList] = useState(true);
+  const [picked, setPicked] = useState([]);
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState(null);
+
+  useEffect(() => {
+    let live = true;
+    cal('/feed/calendars')
+      .then((r) => { if (!live) return; setList(r.data.calendars); setCanList(r.data.can_list); setPicked(r.data.calendars.filter((c) => c.selected).map((c) => c.id)); })
+      .catch((e) => live && setMsg({ type: 'error', text: e.message }));
+    return () => { live = false; };
+  }, []);
+
+  const saved = list ? list.filter((c) => c.selected).map((c) => c.id).sort().join(',') : '';
+  const dirty = list && [...picked].sort().join(',') !== saved;
+  const toggle = (id, on) => setPicked((p) => (on ? [...p, id] : p.filter((x) => x !== id)));
+  const save = async () => {
+    setSaving(true); setMsg(null);
+    try {
+      const r = await cal('/feed/calendars', 'PUT', { ids: picked });
+      setList((l) => l.map((c) => ({ ...c, selected: picked.includes(c.id) })));
+      setMsg({ type: 'success', text: r.message });
+      onSaved(r.data);
+    } catch (e) {
+      setMsg({ type: 'error', text: e.message });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="rounded-lg bg-white dark:bg-slate-900 border border-emerald-100 dark:border-emerald-500/20 p-3" data-cal-pick>
+      <div className="font-semibold text-slate-800 dark:text-slate-100 mb-0.5">Which Google calendars show in the CRM</div>
+      <p className="text-[11px] text-slate-500 mb-2">{isOwner ? 'Only the calendars you tick are read.' : 'Only the calendars you tick are read. Your company owner sees only these, so keep personal calendars unticked.'}</p>
+      {msg && <div className="mb-2"><Notice type={msg.type} onClose={() => setMsg(null)}>{msg.text}</Notice></div>}
+      {!list ? (
+        !msg && <div className="flex items-center gap-2 text-slate-500"><Loader2 size={14} className="animate-spin" /> Loading your calendars…</div>
+      ) : (
+        <>
+          <div className="grid sm:grid-cols-2 gap-1.5">
+            {list.map((c) => (
+              <label key={c.id} className="flex items-center gap-2 cursor-pointer select-none min-w-0" data-cal-pick-item={c.primary ? 'primary' : 'other'}>
+                <input type="checkbox" className="accent-emerald-600" checked={picked.includes(c.id)} disabled={saving || Boolean(outerBusy)} onChange={(e) => toggle(c.id, e.target.checked)} />
+                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: c.color || '#4285F4' }} />
+                <span className="truncate font-medium text-slate-800 dark:text-slate-100" title={c.name}>{c.name}</span>
+                {c.primary && <span className="text-[10px] text-slate-500 shrink-0">main</span>}
+              </label>
+            ))}
+          </div>
+          {!canList && (
+            <div className="mt-2 rounded-md bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 p-2 text-[11px] text-amber-900 dark:text-amber-100" data-cal-pick-signin>
+              To choose your other calendars (for example a work or holidays calendar), sign in with Google again and allow the CRM to see your calendar list.
+              <button className={`${secondary} mt-1.5 !py-1`} onClick={onSignIn} disabled={Boolean(outerBusy)}><GoogleLogo size={13} /> Sign in with Google again</button>
+            </div>
+          )}
+          {dirty && (
+            <div className="mt-2 flex items-center gap-2">
+              <button className={primary} onClick={save} disabled={saving} data-cal-pick-save>{saving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} Save</button>
+              {picked.length === 0 && <span className="text-[11px] text-slate-500">No Google events will show; your CRM items still go to Google.</span>}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 function GoogleConnect({ isOwner, onClose, onChanged }) {
   const [status, setStatus] = useState(null);
   const [url, setUrl] = useState('');
@@ -321,6 +391,7 @@ function GoogleConnect({ isOwner, onClose, onChanged }) {
                 <p className="mt-2 text-[11px] text-slate-500">They show in Google with “From Travel-Trade CRM”. Changes in the CRM update them within a few minutes; a finished task or deleted entry is removed. Change them in the CRM, not in Google.</p>
               </div>
             )}
+            {twoWay && <GoogleCalendarPicker isOwner={isOwner} busy={busy} onSignIn={signIn} onSaved={(s) => { setStatus(s); onChanged(); }} />}
             <div className="flex flex-wrap gap-2 pt-1">
               <button className={secondary} disabled={Boolean(busy)} onClick={() => run('sync', () => cal('/feed/sync', 'POST'))}>{busy === 'sync' ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />} Refresh now</button>
               <button className={`${secondary} !text-rose-600`} disabled={Boolean(busy)} onClick={disconnect}>{busy === 'off' ? <Loader2 size={14} className="animate-spin" /> : <Unlink size={14} />} Disconnect</button>
@@ -378,7 +449,7 @@ function GoogleConnect({ isOwner, onClose, onChanged }) {
               : <li>With the secret address the CRM only <b>reads</b> your Google Calendar. Entries you add in the CRM stay in the CRM.</li>}
             {isOwner
               ? <li>Your staff cannot see your Google events. Only you can.</li>
-              : <li>Your Google events show on <b>your</b> CRM calendar and on your company owner's team calendar. Other staff cannot see them.</li>}
+              : <li>Your Google events show on <b>your</b> CRM calendar and on your company owner's team calendar{twoWay ? ' (only the calendars you tick above)' : ''}. Other staff cannot see them.</li>}
             <li>Access is saved encrypted. You can disconnect at any time here, or remove “Travel-Trade CRM” in your Google Account → Security → Third-party connections.</li>
           </ul>
         </div>
@@ -617,6 +688,19 @@ export default function Calendar() {
     : `${fmtDay(range.from, { day: 'numeric', month: 'short' })} – ${fmtDay(range.to, { day: 'numeric', month: 'short', year: 'numeric' })}`;
   const myFeed = me && data?.feeds?.[me];
   const selectedItems = byDay.get(selected) || [];
+  // Not connected yet and Sign in with Google is set up: a big banner instead of a small button
+  const showConnectBanner = Boolean(data && data.google_signin && me && !myFeed);
+  const [signingIn, setSigningIn] = useState(false);
+  const startGoogle = async () => {
+    setSigningIn(true); setErr('');
+    try {
+      const r = await cal('/google/start', 'POST');
+      window.location.assign(r.data.url);
+    } catch (e) {
+      setErr(e.message);
+      setSigningIn(false);
+    }
+  };
 
   const monthDays = useMemo(() => Array.from({ length: 42 }, (_, i) => addDays(range.from, i)), [range.from]);
   const weekDays = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(range.from, i)), [range.from]);
@@ -634,10 +718,16 @@ export default function Calendar() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button className={secondary} onClick={() => setModal({ type: 'google' })} data-cal-connect>
-            <CalendarDays size={14} className={myFeed ? 'text-emerald-600' : ''} /> {myFeed ? 'My Google Calendar' : 'Connect Google Calendar'}
-            {myFeed && <span className={`w-1.5 h-1.5 rounded-full ${myFeed.last_error ? 'bg-rose-500' : 'bg-emerald-500'}`} />}
-          </button>
+          {myFeed ? (
+            <button className={`${secondary} ${myFeed.last_error ? '' : '!border-emerald-300 dark:!border-emerald-500/40 !text-emerald-700 dark:!text-emerald-300'}`} onClick={() => setModal({ type: 'google' })} data-cal-connect title="Google Calendar settings">
+              <GoogleLogo size={14} /> {myFeed.last_error ? 'Google Calendar: needs a look' : 'Google Calendar connected'}
+              <span className={`w-1.5 h-1.5 rounded-full ${myFeed.last_error ? 'bg-rose-500' : 'bg-emerald-500'}`} />
+            </button>
+          ) : !showConnectBanner && (
+            <button className={secondary} onClick={() => setModal({ type: 'google' })} data-cal-connect>
+              <CalendarDays size={14} /> Connect Google Calendar
+            </button>
+          )}
           <button className={primary} onClick={() => setModal({ type: 'add', item: { date: selected } })} data-cal-add><Plus size={14} /> Add entry</button>
         </div>
       </div>
@@ -657,6 +747,20 @@ export default function Calendar() {
 
       {flash && <Notice type="success" onClose={() => setFlash('')}>{flash}</Notice>}
       {err && <Notice type="error" onClose={() => setErr('')}>{err}</Notice>}
+
+      {showConnectBanner && (
+        <div className="rounded-2xl border-2 border-sky-200 dark:border-sky-500/30 bg-gradient-to-r from-sky-50 via-white to-emerald-50 dark:from-sky-500/10 dark:via-slate-900 dark:to-emerald-500/10 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-4" data-cal-connect-banner>
+          <div className="w-12 h-12 rounded-xl bg-white dark:bg-slate-800 shadow-sm border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0"><GoogleLogo size={26} /></div>
+          <div className="flex-1 min-w-0">
+            <div className="text-base font-bold text-slate-900 dark:text-white">Connect your Google Calendar</div>
+            <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">See your Google events here, and get your CRM tasks and follow-ups on your phone as Google reminders. One click, no setup.</p>
+            <button type="button" onClick={() => setModal({ type: 'google' })} className="mt-1 text-[11px] font-semibold text-sky-700 dark:text-sky-300 hover:underline cursor-pointer">How it works</button>
+          </div>
+          <button className={`${btn} bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 shadow-sm !py-3 !px-5 text-sm font-semibold shrink-0`} onClick={startGoogle} disabled={signingIn} data-cal-banner-signin>
+            {signingIn ? <Loader2 size={18} className="animate-spin" /> : <GoogleLogo size={20} />} Sign in with Google
+          </button>
+        </div>
+      )}
 
       {/* Toolbar */}
       <div className={`${card} p-3 flex flex-col xl:flex-row xl:items-center gap-3 justify-between`}>

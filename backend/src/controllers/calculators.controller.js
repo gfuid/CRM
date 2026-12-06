@@ -37,7 +37,14 @@ const cleanRow = (r) => {
     unit: str(r && r.unit, 30),
     hint: str(r && r.hint, 160),
   };
-  if (kind === 'number') row.default = r.default === '' || r.default === undefined ? '' : num(r.default);
+  if (kind === 'number') {
+    row.default = r.default === '' || r.default === undefined ? '' : num(r.default);
+    // Optional unit dropdown for the person using it (weight, or price per weight); formulas use base_unit
+    if (['weight', 'per_weight'].includes(r.measure)) {
+      row.measure = r.measure;
+      row.base_unit = ['MT', 'KG', 'QTL', 'LB'].includes(r.base_unit) ? r.base_unit : 'MT';
+    }
+  }
   if (kind === 'select') {
     row.options = (Array.isArray(r.options) ? r.options : []).slice(0, 30)
       .map((o) => ({ label: str(o && o.label, 60), value: num(o && o.value) }))

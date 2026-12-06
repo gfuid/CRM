@@ -36,12 +36,20 @@ const google = {
   calls: [],
   channels: [], // watch channels the CRM asked for
   stopped: [],
+  // The person's other calendars (the main one is 'primary')
+  calendars: [
+    { id: 'priya.sales@gmail.com', primary: true, summary: 'priya.sales@gmail.com', backgroundColor: '#9fe1e7' },
+    { id: 'family123@group.calendar.google.com', summary: 'Family (personal)', backgroundColor: '#f691b2' },
+    { id: 'srilanka456@group.calendar.google.com', summary: 'Sri Lanka Business Travel', backgroundColor: '#7bd148' },
+  ],
+  noWatch: new Set(['family123@group.calendar.google.com']), // like a holidays calendar: no change notices
 };
-const addUserEvent = (summary, startIso, endIso, extra = {}) => {
+const addUserEvent = (summary, startIso, endIso, extra = {}, cal = 'primary') => {
   const id = `ev${google.nextId++}`;
-  google.events.set(id, { id, status: 'confirmed', summary, start: { dateTime: startIso }, end: { dateTime: endIso }, ...extra });
+  google.events.set(id, { id, status: 'confirmed', summary, start: { dateTime: startIso }, end: { dateTime: endIso }, ...extra, _cal: cal });
   return id;
 };
+const LIST_SCOPE = 'https://www.googleapis.com/auth/calendar.calendarlist.readonly';
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const realFetch = global.fetch;
 global.fetch = async (url, opts = {}) => {
@@ -57,7 +65,7 @@ global.fetch = async (url, opts = {}) => {
     if (p.get('grant_type') === 'authorization_code') {
       if (p.get('code') !== 'good-code') return json(400, { error: 'invalid_grant' });
       if (p.get('redirect_uri') !== 'https://api.example.test/api/v1/calendar/google/callback') return json(400, { error: 'redirect_uri_mismatch' });
-      const scope = google.tokenMode === 'no_scope' ? 'openid email' : 'openid email https://www.googleapis.com/auth/calendar.events';
+      const scope = google.tokenMode === 'no_scope' ? 'openid email' : google.tokenMode === 'no_list' ? 'openid email https://www.googleapis.com/auth/calendar.events' : `openid email https://www.googleapis.com/auth/calendar.events ${LIST_SCOPE}`;
       return json(200, { access_token: 'acc-1', refresh_token: REFRESH, expires_in: 3599, scope });
     }
     if (p.get('refresh_token') !== REFRESH) return json(400, { error: 'invalid_grant' });
@@ -67,18 +75,24 @@ global.fetch = async (url, opts = {}) => {
   if (path === '/revoke') { google.revoked.push(new URLSearchParams(String(opts.body)).get('token')); return json(200, {}); }
   const auth = (opts.headers && (opts.headers.Authorization || opts.headers.authorization)) || '';
   if (!/^Bearer acc-/.test(auth)) return json(401, { error: { message: 'Invalid Credentials' } });
-  if (path === '/cal/calendars/primary/events/watch' && method === 'POST') {
+  if (path.startsWith('/cal/users/me/calendarList')) return json(200, { items: google.calendars });
+  const calMatch = /^\/cal\/calendars\/([^/?]+)\/events/.exec(path);
+  const calId = calMatch ? decodeURIComponent(calMatch[1]) : '';
+  if (calMatch && calId !== 'primary' && !google.calendars.some((c) => c.id === calId)) return json(404, { error: { message: 'Not Found' } });
+  if (calMatch && path.split('?')[0].endsWith('/events/watch') && method === 'POST') {
+    if (google.noWatch.has(calId)) return json(400, { error: { message: 'Push notifications are not supported by this resource.' } });
     const b = JSON.parse(opts.body);
-    google.channels.push(b);
+    google.channels.push({ ...b, cal: calId });
     return json(200, { kind: 'api#channel', id: b.id, resourceId: `res-${google.channels.length}`, expiration: String(Date.now() + 7 * 864e5) });
   }
   if (path === '/cal/channels/stop' && method === 'POST') { google.stopped.push(JSON.parse(opts.body).id); return new Response(null, { status: 204 }); }
-  if (path.startsWith('/cal/calendars/primary/events')) {
+  if (calMatch) {
     const id = decodeURIComponent((path.split('?')[0].split('/events/')[1]) || '');
     if (method === 'GET' && !id) {
       const q = new URLSearchParams(path.split('?')[1] || '');
       const from = Date.parse(q.get('timeMin')); const to = Date.parse(q.get('timeMax'));
       const items = [...google.events.values()].filter((e) => {
+        if ((e._cal || 'primary') !== calId) return false;
         const st = Date.parse(e.start.dateTime || `${e.start.date}T00:00:00Z`);
         return st >= from && st < to;
       });
@@ -130,7 +144,7 @@ const byKey = (prefix) => crmEvents().find((e) => String(e.extendedProperties.pr
   const url = new URL(start.data.data.url);
   const q = url.searchParams;
   rec('GC-02', 'Staff', 'Sign in with Google opens Google with offline access, calendar.events scope and the API callback', 'scope + offline + consent + redirect', `${q.get('scope')} | ${q.get('access_type')} | ${q.get('prompt')} | ${q.get('redirect_uri')}`,
-    url.origin + url.pathname === `${G}/auth` && q.get('client_id') === 'cid.apps.googleusercontent.com' && q.get('scope').includes('https://www.googleapis.com/auth/calendar.events') && q.get('access_type') === 'offline' && q.get('prompt') === 'consent' && q.get('redirect_uri') === 'https://api.example.test/api/v1/calendar/google/callback' && q.get('state'));
+    url.origin + url.pathname === `${G}/auth` && q.get('client_id') === 'cid.apps.googleusercontent.com' && q.get('scope').includes('https://www.googleapis.com/auth/calendar.events') && q.get('scope').includes(LIST_SCOPE) && q.get('access_type') === 'offline' && q.get('prompt') === 'consent' && q.get('redirect_uri') === 'https://api.example.test/api/v1/calendar/google/callback' && q.get('state'));
   const state = q.get('state');
 
   const badState = await call('GET', `/calendar/google/callback?state=${encodeURIComponent(state.slice(0, -3) + 'abc')}&code=good-code`);
@@ -182,7 +196,7 @@ const byKey = (prefix) => crmEvents().find((e) => String(e.extendedProperties.pr
   const st17 = (await call('GET', '/calendar/feed', S1)).data.data;
   rec('GC-17', 'Server', 'After connecting, Google is asked to send change notices to the CRM web hook on our domain; the secret is stored only hashed', 'watch on crm.example.test/oauth/google/notify, instant=true',
     `${ch && ch.type} ${ch && ch.address} instant=${st17.instant} plain=${ch ? JSON.stringify(f17).includes(ch.token) : '?'}`,
-    ch && ch.type === 'web_hook' && ch.address === 'https://crm.example.test/oauth/google/notify' && Number(ch.params.ttl) === 604800 && f17.watch && f17.watch.id === ch.id && !JSON.stringify(f17).includes(ch.token) && st17.instant === true);
+    ch && ch.type === 'web_hook' && ch.address === 'https://crm.example.test/oauth/google/notify' && Number(ch.params.ttl) === 604800 && f17.watches && f17.watches.primary && f17.watches.primary.id === ch.id && !JSON.stringify(f17).includes(ch.token) && st17.instant === true);
 
   const ac = new AbortController();
   let streamText = '';
@@ -205,6 +219,46 @@ const byKey = (prefix) => crmEvents().find((e) => String(e.extendedProperties.pr
   ac.abort();
   rec('GC-19', 'Owner', 'A Google change notice makes the CRM read the calendar and tell the open calendar page within about a second', '200, event saved, page told < 2 s', `${good.status} shown=${shown} ${ms}ms ${live.headers.get('content-type')}`,
     good.status === 200 && shown && /data:/.test(streamText) && ms < 2000 && /text\/event-stream/.test(live.headers.get('content-type') || ''));
+
+  // Choosing calendars: only the main one is read until the person ticks others; the owner sees only those
+  addUserEvent('Kandy hotel visit', new Date(`${shift(2)}T15:00:00+05:30`).toISOString(), new Date(`${shift(2)}T16:00:00+05:30`).toISOString(), {}, 'srilanka456@group.calendar.google.com');
+  addUserEvent('Son birthday', new Date(`${shift(2)}T19:00:00+05:30`).toISOString(), new Date(`${shift(2)}T21:00:00+05:30`).toISOString(), {}, 'family123@group.calendar.google.com');
+  await call('POST', '/calendar/feed/sync', S1);
+  const list21 = (await call('GET', '/calendar/feed/calendars', S1)).data.data;
+  const titles = (items) => items.filter((i) => i.source === 'google').map((i) => i.title);
+  const own21 = titles((await call('GET', `/calendar?from=${shift(-1)}&to=${shift(10)}`, A)).data.data.items);
+  rec('GC-21', 'Staff', 'All of the person\'s Google calendars are listed; only the main one is ticked and read at first', '3 listed, main ticked, no other-calendar events',
+    `${list21.calendars.map((c) => `${c.name}${c.selected ? '*' : ''}`).join(', ')} | owner sees ${own21.join(',')}`,
+    list21.can_list === true && list21.calendars.length === 3 && list21.calendars[0].id === 'primary' && list21.calendars[0].selected && list21.calendars.filter((c) => c.selected).length === 1 && !own21.includes('Kandy hotel visit') && !own21.includes('Son birthday'));
+  const pick = await call('PUT', '/calendar/feed/calendars', S1, { ids: ['primary', 'srilanka456@group.calendar.google.com', 'family123@group.calendar.google.com'] });
+  const ownerView = titles((await call('GET', `/calendar?from=${shift(-1)}&to=${shift(10)}`, A)).data.data.items);
+  const f22 = dataStore.waRecords.find((r) => r.kind === 'cal_feed' && r.user_id === s1.id);
+  rec('GC-22', 'Owner', 'After Priya ticks her Sri Lanka and Family calendars, their events show at once; a calendar without change notices does not stop the others', 'Kandy + birthday shown; watches: primary + Sri Lanka',
+    `${pick.status} ${ownerView.join(',')} | watches=${Object.keys(f22.watches || {}).join(',')}`,
+    pick.status === 200 && ownerView.includes('Kandy hotel visit') && ownerView.includes('Son birthday') && ownerView.includes('Dentist')
+    && Object.keys(f22.watches).sort().join(',') === ['primary', 'srilanka456@group.calendar.google.com'].sort().join(',') && f22.watch_failed && f22.watch_failed['family123@group.calendar.google.com']);
+  // A change notice from the Sri Lanka calendar is accepted too
+  const slCh = google.channels.filter((c) => c.cal === 'srilanka456@group.calendar.google.com').pop();
+  addUserEvent('Colombo buyer meeting', new Date(`${shift(3)}T11:00:00+05:30`).toISOString(), new Date(`${shift(3)}T12:00:00+05:30`).toISOString(), {}, 'srilanka456@group.calendar.google.com');
+  const slNote = await notify({ 'X-Goog-Channel-ID': slCh.id, 'X-Goog-Channel-Token': slCh.token, 'X-Goog-Resource-State': 'exists' });
+  const t23 = Date.now();
+  let got23 = false;
+  while (!got23 && Date.now() - t23 < 4000) { await new Promise((r) => setTimeout(r, 100)); got23 = dataStore.waRecords.find((r) => r.kind === 'cal_feed' && r.user_id === s1.id).events.some((e) => e.title === 'Colombo buyer meeting'); }
+  rec('GC-23', 'Server', 'A change in a ticked second calendar shows within seconds', '200, shown', `${slNote.status} ${got23}`, slNote.status === 200 && got23);
+  // Unticking the personal calendar hides it from the owner and stops its channel
+  const stoppedBefore = google.stopped.length;
+  const unpick = await call('PUT', '/calendar/feed/calendars', S1, { ids: ['primary', 'srilanka456@group.calendar.google.com'] });
+  const ownerView2 = titles((await call('GET', `/calendar?from=${shift(-1)}&to=${shift(10)}`, A)).data.data.items);
+  const bogus = await call('PUT', '/calendar/feed/calendars', S1, { ids: ['someone-else@gmail.com'] });
+  const mohanPick = await call('GET', '/calendar/feed/calendars', S2);
+  rec('GC-24', 'Staff', 'Unticking "Family (personal)" removes its events from the owner\'s view; unknown calendars and people without Google are refused', 'birthday gone, Kandy stays / 400 / 400',
+    `${unpick.status} ${ownerView2.join(',')} / ${bogus.status} / ${mohanPick.status}`,
+    unpick.status === 200 && !ownerView2.includes('Son birthday') && ownerView2.includes('Kandy hotel visit') && bogus.status === 400 && mohanPick.status === 400 && google.stopped.length === stoppedBefore);
+  const unpick2 = await call('PUT', '/calendar/feed/calendars', S1, { ids: ['primary'] });
+  const f25 = dataStore.waRecords.find((r) => r.kind === 'cal_feed' && r.user_id === s1.id);
+  rec('GC-25', 'Server', 'Unticking a calendar that sends change notices stops its channel at Google', 'Sri Lanka channel stopped, only primary watched',
+    `${unpick2.status} stopped=${google.stopped.includes(slCh.id)} watches=${Object.keys(f25.watches).join(',')}`,
+    unpick2.status === 200 && google.stopped.includes(slCh.id) && Object.keys(f25.watches).join(',') === 'primary' && f25.watches.primary.id === ch.id);
 
   // 2. Changes flow to Google
   const callsBefore = google.calls.length;

@@ -204,6 +204,33 @@ export const unitText = (unit, cur = {}) => String(unit || '')
   .replace(/\{quote\}/gi, cur.quote || 'quote currency')
   .replace(/\{local\}/gi, cur.local || 'local currency');
 
+/* ---------------- weight units ---------------- */
+// An input row can carry a unit dropdown for the person using the calculator:
+//   measure 'weight'      a quantity (25 MT, 25000 kg …)
+//   measure 'per_weight'  a price or cost per weight (10 per kg = 10000 per MT)
+// base_unit is the unit the admin's formulas expect; what is typed in another unit is converted to it first,
+// so the formulas never change. The chosen unit is kept in inputs[`${key}__unit`].
+export const WEIGHT_UNITS = [
+  { code: 'MT', label: 'MT (ton)', kg: 1000 },
+  { code: 'KG', label: 'Kg', kg: 1 },
+  { code: 'QTL', label: 'Quintal', kg: 100 },
+  { code: 'LB', label: 'Lbs', kg: 0.45359237 },
+];
+export const MEASURES = ['weight', 'per_weight'];
+const kgOf = (c) => (WEIGHT_UNITS.find((u) => u.code === c) || WEIGHT_UNITS[0]).kg;
+export const unitInputKey = (key) => `${key}__unit`;
+/** The unit chosen for a row with a unit dropdown (the row's own unit until someone changes it). */
+export const chosenUnit = (row, inputs = {}) => {
+  const c = inputs[unitInputKey(row.key)];
+  return WEIGHT_UNITS.some((u) => u.code === c) ? c : (row.base_unit || 'MT');
+};
+/** A number typed in `unit` -> the same amount in the row's base unit. */
+export const toBaseUnit = (row, value, unit) => {
+  if (!row || !MEASURES.includes(row.measure) || !unit || unit === (row.base_unit || 'MT')) return value;
+  const f = kgOf(unit) / kgOf(row.base_unit || 'MT');
+  return row.measure === 'per_weight' ? value / f : value * f;
+};
+
 const toNumber = (v) => {
   if (v === '' || v === null || v === undefined) return 0;
   const n = Number(String(v).replace(/,/g, ''));
@@ -212,7 +239,7 @@ const toNumber = (v) => {
 
 /**
  * Work out every row of a calculator.
- * rows: [{ key, kind: 'number' | 'select' | 'formula' | 'heading' | 'currency' | 'rate', default, options: [{ label, value }], formula, role }]
+ * rows: [{ key, kind: 'number' | 'select' | 'formula' | 'heading' | 'currency' | 'rate', default, options: [{ label, value }], formula, role, measure, base_unit }]
  * A 'rate' row shows the exchange rate where the admin put it; its value is fx, so formulas may use it like fx.
  * inputs: { key: typed value (a currency code for a currency box) }
  * ctx:    { fx: today's rate, local currency for 1 quote currency } (the page loads it)
@@ -270,6 +297,7 @@ export const evaluateCalculator = (rows = [], inputs = {}, ctx = {}) => {
       } else {
         const typed = Object.prototype.hasOwnProperty.call(inputs, r.key) ? inputs[r.key] : r.default;
         v = toNumber(typed);
+        if (r.kind === 'number' && MEASURES.includes(r.measure)) v = toBaseUnit(r, v, chosenUnit(r, inputs));
       }
     } catch (err) {
       errors[r.key] = err.message;

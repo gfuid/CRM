@@ -4,7 +4,7 @@ import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import Modal from '../components/Modal';
 import { useLeadOptions } from '../data/leadOptions';
-import { evaluateCalculator, currencyOf, unitText } from '../data/formula';
+import { evaluateCalculator, currencyOf, unitText, WEIGHT_UNITS, MEASURES, chosenUnit, unitInputKey } from '../data/formula';
 import { CONTAINER_TYPES, PRICE_TERMS, QUOTE_UNITS, CURRENCIES, OTHER_CURRENCIES, currencyLabel, newSheet, calcSheet, copySheet, upgradeSheet, money } from '../data/shippingCalc';
 
 const inputCls = 'w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 focus:outline-none';
@@ -605,7 +605,9 @@ function CustomCalculator({ calc }) {
           {calc.rows.map((r) => {
             if (r.kind === 'heading') return <tr key={r.key}><td colSpan={2} className={`${sheetCell} bg-slate-100 dark:bg-slate-800 font-black`}>{r.label}</td></tr>;
             if (r.kind === 'rate') return cur.local && cur.quote && cur.local !== cur.quote ? rateRow(r.key, r.label) : null;
-            const note = [unitText(r.unit, cur), r.hint].filter(Boolean).join(' · ');
+            // With a unit dropdown the dropdown shows the weight; a price per weight keeps its currency here (INR/kg -> INR)
+            const unitNote = MEASURES.includes(r.measure) ? (r.measure === 'per_weight' ? unitText(r.unit, cur).split('/')[0] : '') : unitText(r.unit, cur);
+            const note = [unitNote, r.hint].filter(Boolean).join(' · ');
             const label = (
               <td className={`${sheetCell} ${r.kind === 'formula' && r.highlight ? 'font-bold' : ''}`}>
                 {r.label}{note && <span className="font-normal text-[11px] text-slate-500"> ({note})</span>}
@@ -645,6 +647,13 @@ function CustomCalculator({ calc }) {
                     <select value={val} aria-label={r.label} onChange={(e) => setInputs({ ...inputs, [r.key]: Number(e.target.value) })} className={`${sheetSelect} w-full text-right`}>
                       {(r.options || []).map((o, i) => <option key={i} value={o.value}>{o.label}</option>)}
                     </select>
+                  ) : MEASURES.includes(r.measure) ? (
+                    <div className="flex items-center" data-custom-unit={r.key}>
+                      <input type="number" inputMode="decimal" step="any" aria-label={r.label} value={val ?? ''} onChange={(e) => setInputs({ ...inputs, [r.key]: e.target.value })} className={`${sheetInput} flex-1 min-w-0`} />
+                      <select value={chosenUnit(r, inputs)} aria-label={`${r.label} unit`} onChange={(e) => setInputs({ ...inputs, [unitInputKey(r.key)]: e.target.value })} className={`${sheetSelect} w-auto shrink-0 border-l border-slate-300 dark:border-slate-600`}>
+                        {WEIGHT_UNITS.map((u) => <option key={u.code} value={u.code}>{r.measure === 'per_weight' ? `per ${u.label}` : u.label}</option>)}
+                      </select>
+                    </div>
                   ) : (
                     <input type="number" inputMode="decimal" step="any" aria-label={r.label} value={val ?? ''} onChange={(e) => setInputs({ ...inputs, [r.key]: e.target.value })} className={sheetInput} />
                   )}

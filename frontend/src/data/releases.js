@@ -15,6 +15,25 @@
  */
 export const RELEASES = [
   {
+    id: 'choose-google-calendars-and-weight-units',
+    date: '2026-12-06',
+    roles: ['owner', 'staff'],
+    title: 'Choose your Google calendars, and weight units in the calculator',
+    summary: 'Pick which of your Google calendars show in the CRM, and type weights in MT, Kg, Quintal or Lbs in the price calculator.',
+    points: {
+      owner: [
+        'Calendar → Google Calendar connected: tick the Google calendars to show (for example a business travel calendar). Your staff choose theirs too, so you see only the calendars they tick.',
+        'Not connected yet? A big “Sign in with Google” button is now at the top of the Calendar.',
+        'Price calculator: where the admin turned it on, choose MT, Kg, Quintal or Lbs next to a weight; the price is converted for you.',
+      ],
+      staff: [
+        'Calendar → Google Calendar connected: tick the Google calendars to show. Personal calendars you leave unticked are never read, and your owner does not see them.',
+        'Not connected yet? A big “Sign in with Google” button is now at the top of the Calendar.',
+        'Price calculator: where the admin turned it on, choose MT, Kg, Quintal or Lbs next to a weight; the price is converted for you.',
+      ],
+    },
+  },
+  {
     id: 'google-calendar-instant-sync',
     date: '2026-12-06',
     roles: ['owner', 'staff'],

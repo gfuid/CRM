@@ -26,6 +26,8 @@ router.post('/feed', asyncHandler(cal.connectFeed));
 router.post('/feed/sync', asyncHandler(cal.syncNow));
 router.delete('/feed', asyncHandler(cal.disconnectFeed));
 router.put('/feed/settings', asyncHandler(cal.updateFeedSettings));
+router.get('/feed/calendars', asyncHandler(cal.getGoogleCalendars));
+router.put('/feed/calendars', asyncHandler(cal.setGoogleCalendars));
 
 // Two-way: Sign in with Google
 router.post('/google/start', asyncHandler(cal.startGoogle));

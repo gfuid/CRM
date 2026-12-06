@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Calculator, Plus, Pencil, Trash2, Save, X, ArrowUp, ArrowDown, Copy, Eye, EyeOff, Search, Info } from 'lucide-react';
-import { evaluateCalculator, checkCalculator, makeKey, currencyOf, unitText, upgradeToCurrency, EXAMPLE_ROWS, FUNCTION_NAMES } from '../data/formula';
+import { evaluateCalculator, checkCalculator, makeKey, currencyOf, unitText, upgradeToCurrency, EXAMPLE_ROWS, FUNCTION_NAMES, WEIGHT_UNITS, MEASURES, chosenUnit, unitInputKey } from '../data/formula';
 import SheetEditor from '../components/SheetEditor';
 
 const KIND_LABELS = { number: 'Input box (number)', select: 'Dropdown (choices)', formula: 'Formula (result)', heading: 'Heading (title only)', currency: 'Currency (pick only)', rate: 'Exchange rate (live, shown here)' };
@@ -112,6 +112,13 @@ function Preview({ calc, apiBase, getHeaders }) {
                     <select value={val} onChange={(e) => setTest({ ...test, [r.key]: Number(e.target.value) })} className="w-full bg-transparent px-2 py-1 text-right font-semibold focus:outline-none">
                       {(r.options || []).map((o, i) => <option key={i} value={o.value}>{o.label}</option>)}
                     </select>
+                  ) : MEASURES.includes(r.measure) ? (
+                    <div className="flex items-center" data-preview-unit={r.key}>
+                      <input type="number" step="any" value={val ?? ''} onChange={(e) => setTest({ ...test, [r.key]: e.target.value })} className="flex-1 min-w-0 bg-transparent px-2 py-1 text-right font-semibold focus:outline-none" />
+                      <select value={chosenUnit(r, test)} aria-label={`${r.label} unit`} onChange={(e) => setTest({ ...test, [unitInputKey(r.key)]: e.target.value })} className="shrink-0 bg-white/60 border-l border-slate-400 px-1 py-1 text-[11px] font-semibold focus:outline-none">
+                        {WEIGHT_UNITS.map((u) => <option key={u.code} value={u.code}>{r.measure === 'per_weight' ? `per ${u.label}` : u.label}</option>)}
+                      </select>
+                    </div>
                   ) : (
                     <input type="number" step="any" value={val ?? ''} onChange={(e) => setTest({ ...test, [r.key]: e.target.value })} className="w-full bg-transparent px-2 py-1 text-right font-semibold focus:outline-none" />
                   )}

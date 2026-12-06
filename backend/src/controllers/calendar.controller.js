@@ -48,6 +48,10 @@ const WATCH_TTL_SEC = 7 * 24 * 3600;
 const WATCH_RENEW_MS = 24 * 3600 * 1000;
 const WATCH_RETRY_MS = 6 * 3600 * 1000;
 const NOTIFY_DELAY_MS = 700;
+// Which of the person's Google calendars the CRM reads (they choose; the main one until they do)
+const MAX_PICKED_CALENDARS = 10;
+const pickedCalendars = (feed) => (Array.isArray(feed && feed.calendars) ? feed.calendars.slice(0, MAX_PICKED_CALENDARS) : ['primary']);
+const watchesOf = (feed) => ({ ...((feed && feed.watches) || (feed && feed.watch ? { primary: feed.watch } : {})) });
 const FEED_MAX_BYTES = 5 * 1024 * 1024;
 const FINAL_STAGES = ['closed won', 'closed lost', 'won', 'lost', 'closed'];
 const ALLOWED_FEED_HOSTS = ['calendar.google.com', 'outlook.office365.com', 'outlook.live.com', 'outlook.office.com'];
@@ -244,7 +248,9 @@ const feedStatus = (feed) => (feed
     push: feed.provider === 'google_oauth' ? { ...DEFAULT_PUSH, ...(feed.push || {}) } : undefined,
     pushed: feed.provider === 'google_oauth' ? Object.keys(feed.push_map || {}).length : undefined,
     last_push: feed.last_push || null,
-    instant: feed.provider === 'google_oauth' ? Boolean(feed.watch && feed.watch.expires > Date.now()) : undefined,
+    instant: feed.provider === 'google_oauth' ? Object.values(watchesOf(feed)).some((w) => w && w.expires > Date.now()) : undefined,
+    calendars: feed.provider === 'google_oauth' ? pickedCalendars(feed) : undefined,
+    can_list: feed.provider === 'google_oauth' ? Boolean(feed.can_list) : undefined,
     label: feed.label || '',
     events: Array.isArray(feed.events) ? feed.events.length : 0,
     last_sync: feed.last_sync || null,
@@ -589,7 +595,7 @@ const disconnectFeed = async (req, res) => {
       try {
         const tok = await gcal.accessToken(refresh);
         // Google stops sending change notices for this calendar
-        if (feed.watch) await gcal.stopChannel(tok, feed.watch.id, feed.watch.resource_id);
+        for (const w of Object.values(watchesOf(feed))) await gcal.stopChannel(tok, w.id, w.resource_id);
         // Take the CRM-made events out of Google too (unless asked to keep them), then give Google access back
         if (!keep) {
           for (const v of Object.values(feed.push_map || {}).slice(0, 500)) {
@@ -730,14 +736,27 @@ const syncGoogle = async (feed, now = Date.now()) => {
   try {
     const token = await tokenFor(feed);
     const today = localParts(now).date;
-    const events = await gcal.listEvents(token, isoAt(addDays(today, -FEED_PAST_DAYS), '00:00'), isoAt(addDays(today, FEED_FUTURE_DAYS), '00:00'));
+    const from = isoAt(addDays(today, -FEED_PAST_DAYS), '00:00');
+    const to = isoAt(addDays(today, FEED_FUTURE_DAYS), '00:00');
+    const events = [];
+    for (const calId of pickedCalendars(feed)) {
+      let list;
+      try {
+        list = await gcal.listEvents(token, from, to, 1500, calId);
+      } catch (e) {
+        if (e.status === 404 || e.status === 410 || (e.status === 403 && e.code === 'GOOGLE')) continue; // calendar removed or no longer shared
+        throw e;
+      }
+      // Events of other calendars get the calendar in their id, so two calendars never clash
+      for (const ev of list) events.push(calId === 'primary' ? ev : { ...ev, uid: `${calId}|${ev.uid}`.slice(0, 300) });
+    }
     const fresh = feedOf(feed.user_id);
     if (!fresh) return false;
     const changed = sha(events) !== sha(fresh.events || []);
     const saved = save({ ...fresh, events, last_sync: stamp, last_try: stamp, last_error: '' });
     if (changed) notifyCompany(saved.owner_id);
     await pushGoogle(saved, now, token);
-    await ensureWatch(feedOf(feed.user_id), token, now);
+    await ensureWatches(feedOf(feed.user_id), token, now);
     return true;
   } catch (e) {
     const fresh = feedOf(feed.user_id);
@@ -774,28 +793,51 @@ const webhookUrl = () => String(process.env.GOOGLE_WEBHOOK_URL || `${config.appU
 const instantOn = () => process.env.GOOGLE_PUSH_DISABLED !== 'true' && /^https:\/\//i.test(webhookUrl());
 const hashToken = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
 
-/** Make sure Google is watching this person's calendar (new channel when there is none or it ends within a day). Never throws. */
-const ensureWatch = async (feed, token, now = Date.now()) => {
+/**
+ * Make sure Google is watching each calendar the person picked (a new channel when there is none or it ends
+ * within a day) and stop watching calendars they untick. Never throws.
+ */
+const ensureWatches = async (feed, token, now = Date.now()) => {
   if (!feed || feed.provider !== 'google_oauth' || !instantOn()) return;
-  const old = feed.watch;
-  if (old && old.address === webhookUrl() && old.expires - now > WATCH_RENEW_MS) return;
-  if (feed.watch_failed_at && now - Date.parse(feed.watch_failed_at) < WATCH_RETRY_MS) return;
-  const id = crypto.randomUUID();
-  const secret = crypto.randomBytes(24).toString('hex');
-  try {
-    const r = await gcal.watchEvents(token, { id, address: webhookUrl(), secret, ttlSec: WATCH_TTL_SEC });
-    const fresh = feedOf(feed.user_id);
-    if (!fresh) { await gcal.stopChannel(token, id, r.resourceId); return; }
-    save({
-      ...fresh,
-      watch: { id, resource_id: r.resourceId || '', expires: Number(r.expiration) || now + WATCH_TTL_SEC * 1000, token_hash: hashToken(secret), address: webhookUrl() },
-      watch_error: '', watch_failed_at: null,
-    });
-    if (old && old.id) await gcal.stopChannel(token, old.id, old.resource_id);
-  } catch (e) {
-    const fresh = feedOf(feed.user_id);
-    if (fresh) save({ ...fresh, watch_error: String(e.message || 'Google did not accept the watch').slice(0, 300), watch_failed_at: new Date(now).toISOString() });
+  const watches = watchesOf(feed);
+  const want = pickedCalendars(feed);
+  const stops = [];
+  let changed = Boolean(feed.watch); // move the old single-channel field into `watches`
+  for (const [calId, w] of Object.entries(watches)) {
+    if (!want.includes(calId)) { stops.push(w); delete watches[calId]; changed = true; }
   }
+  // Some calendars (e.g. public holidays) do not send change notices: remember the failure per calendar,
+  // so one such calendar never stops the others; they are still read every few minutes.
+  const failedAt = { ...(feed.watch_failed || {}) };
+  if (feed.watch_failed_at && !feed.watch_failed) failedAt.primary = feed.watch_failed_at;
+  let failed = null;
+  for (const calId of want) {
+    const old = watches[calId];
+    if (old && old.address === webhookUrl() && old.expires - now > WATCH_RENEW_MS) continue;
+    if (failedAt[calId] && now - Date.parse(failedAt[calId]) < WATCH_RETRY_MS) continue;
+    const id = crypto.randomUUID();
+    const secret = crypto.randomBytes(24).toString('hex');
+    try {
+      const r = await gcal.watchEvents(token, { id, address: webhookUrl(), secret, ttlSec: WATCH_TTL_SEC, calendarId: calId });
+      watches[calId] = { id, resource_id: r.resourceId || '', expires: Number(r.expiration) || now + WATCH_TTL_SEC * 1000, token_hash: hashToken(secret), address: webhookUrl() };
+      if (old && old.id) stops.push(old);
+      delete failedAt[calId];
+      changed = true;
+    } catch (e) {
+      failed = e;
+      failedAt[calId] = new Date(now).toISOString();
+    }
+  }
+  for (const calId of Object.keys(failedAt)) if (!want.includes(calId)) delete failedAt[calId];
+  const fresh = feedOf(feed.user_id);
+  if (!fresh) { for (const w of Object.values(watches)) await gcal.stopChannel(token, w.id, w.resource_id); return; }
+  if (changed || failed) {
+    save({
+      ...fresh, watches, watch: undefined, watch_failed: failedAt, watch_failed_at: null,
+      watch_error: failed ? String(failed.message || 'Google did not accept the watch').slice(0, 300) : '',
+    });
+  }
+  for (const w of stops) await gcal.stopChannel(token, w.id, w.resource_id);
 };
 
 /** Read one person's Google calendar again shortly (several notices in a row become one read). */
@@ -821,10 +863,15 @@ const googleNotify = (req, res) => {
   const token = String(req.get('x-goog-channel-token') || '');
   const state = String(req.get('x-goog-resource-state') || '');
   if (!channel || !token || state === 'sync') return; // "sync" only confirms a new channel
-  const feed = all().find((r) => r.kind === 'cal_feed' && r.provider === 'google_oauth' && r.watch && r.watch.id === channel);
-  if (!feed) return;
+  let watch = null;
+  const feed = all().find((r) => {
+    if (r.kind !== 'cal_feed' || r.provider !== 'google_oauth') return false;
+    watch = Object.values(watchesOf(r)).find((w) => w && w.id === channel) || null;
+    return Boolean(watch);
+  });
+  if (!feed || !watch) return;
   const a = Buffer.from(hashToken(token));
-  const b = Buffer.from(String(feed.watch.token_hash || ''));
+  const b = Buffer.from(String(watch.token_hash || ''));
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return;
   readSoon(feed.user_id);
 };
@@ -879,6 +926,8 @@ const googleCallback = async (req, res) => {
       token_enc: encryptSecret(tokens.refresh_token),
       push: { ...DEFAULT_PUSH, ...((old && old.push) || {}) },
       push_map: sameAccount ? (old.push_map || {}) : {},
+      can_list: String(tokens.scope || '').split(/\s+/).includes(gcal.LIST_SCOPE),
+      ...(sameAccount && Array.isArray(old.calendars) ? { calendars: old.calendars, calendar_names: old.calendar_names || {} } : {}),
       events: [], last_sync: null, last_try: null, last_error: '',
       created_at: now,
     });
@@ -889,6 +938,55 @@ const googleCallback = async (req, res) => {
   } catch (err) {
     return backToApp(res, { gcal: 'error', msg: str(err.message, 200) });
   }
+};
+
+/** GET /calendar/feed/calendars -> the person's Google calendars and which ones the CRM reads. */
+const getGoogleCalendars = async (req, res) => {
+  const feed = feedOf(req.cal.me.id);
+  if (!feed || feed.provider !== 'google_oauth') return ApiResponse.error(res, 'Sign in with Google first.', 400);
+  const picked = pickedCalendars(feed);
+  if (!feed.can_list) {
+    return ApiResponse.success(res, { can_list: false, calendars: [{ id: 'primary', name: feed.google_email || 'My calendar', primary: true, color: '', selected: picked.includes('primary') }] });
+  }
+  let list;
+  try {
+    list = await gcal.listCalendars(await tokenFor(feed));
+  } catch (e) {
+    if (e.status === 403) {
+      // The permission was not ticked: ask to sign in again
+      const f = feedOf(req.cal.me.id);
+      if (f) save({ ...f, can_list: false });
+      return ApiResponse.success(res, { can_list: false, calendars: [{ id: 'primary', name: feed.google_email || 'My calendar', primary: true, color: '', selected: picked.includes('primary') }] });
+    }
+    return ApiResponse.error(res, e.message, 502);
+  }
+  const names = {};
+  for (const c of list) names[c.id] = c.name;
+  const f = feedOf(req.cal.me.id);
+  if (f) save({ ...f, calendar_names: names });
+  return ApiResponse.success(res, { can_list: true, calendars: list.map((c) => ({ ...c, selected: picked.includes(c.id) })) });
+};
+
+/** PUT /calendar/feed/calendars { ids: [...] } -> read only these calendars (none is allowed). */
+const setGoogleCalendars = async (req, res) => {
+  const feed = feedOf(req.cal.me.id);
+  if (!feed || feed.provider !== 'google_oauth') return ApiResponse.error(res, 'Sign in with Google first.', 400);
+  const raw = req.body && req.body.ids;
+  if (!Array.isArray(raw)) return ApiResponse.error(res, 'Choose the calendars to show.', 400);
+  const known = new Set(['primary', ...Object.keys(feed.calendar_names || {})]);
+  const ids = [...new Set(raw.filter((x) => typeof x === 'string'))];
+  if (ids.some((x) => !known.has(x))) return ApiResponse.error(res, 'One of these calendars was not found. Close this window and open it again.', 400);
+  if (ids.length > MAX_PICKED_CALENDARS) return ApiResponse.error(res, `Choose at most ${MAX_PICKED_CALENDARS} calendars.`, 400);
+  save({ ...feed, calendars: ids });
+  // Read again now so the calendar shows the new choice straight away
+  const f = feedOf(req.cal.me.id);
+  if (!syncing.has(f.id)) {
+    syncing.add(f.id);
+    try { await syncGoogle(f); } finally { syncing.delete(f.id); }
+  } else readSoon(req.cal.me.id, 1500);
+  const fresh = feedOf(req.cal.me.id);
+  notifyCompany(fresh.owner_id);
+  return ApiResponse.success(res, feedStatus(fresh), ids.length ? `Saved. ${ids.length} calendar${ids.length === 1 ? '' : 's'} will show in the CRM.` : 'Saved. No Google calendar will show in the CRM; your CRM items still go to Google.');
 };
 
 /** PUT /calendar/feed/settings { push: { entries, tasks, followups, leads } } */
@@ -956,8 +1054,10 @@ module.exports = {
   googleCallback,
   googleNotify,
   liveCalendar,
+  getGoogleCalendars,
+  setGoogleCalendars,
   updateFeedSettings,
   startCalendarSync,
   // for tests
-  _internal: { checkFeedUrl, buildItems, normTime, dayOf, refreshAll, fetchFeed, pushGoogle, desiredPushes, makeState, ensureWatch, liveStreams },
+  _internal: { checkFeedUrl, buildItems, normTime, dayOf, refreshAll, fetchFeed, pushGoogle, desiredPushes, makeState, ensureWatches, liveStreams },
 };

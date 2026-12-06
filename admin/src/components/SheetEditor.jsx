@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { GripVertical, Plus, Trash2, ArrowUpToLine, ArrowDownToLine, Info, X } from 'lucide-react';
-import { evaluateCalculator, makeKey, currencyOf, FUNCTION_NAMES } from '../data/formula';
+import { evaluateCalculator, makeKey, currencyOf, FUNCTION_NAMES, WEIGHT_UNITS } from '../data/formula';
 import { toSheetFormula, fromSheetFormula, renameInFormulas, insertAt, cellName } from '../data/sheetRefs';
 
 /*
@@ -202,6 +202,18 @@ export default function SheetEditor({ rows, setRows, fx, currencyPick: CurrencyP
     if (r.kind === 'currency') {
       // The quote row also shows today's rate: using this cell in a formula (=B9 / B3) divides by it
       const rate = r.role === 'quote' && cur.local && cur.quote ? (cur.local === cur.quote ? 1 : fx) : null;
+      // Pick the currency right here (not only in Row settings); while typing a formula a click adds the cell instead
+      if (CurrencyPick && !formulaMode) {
+        return (
+          <span className="flex items-center justify-end gap-1" title="In a formula this cell means today's exchange rate (same as fx)" data-sheet-currency={r.role || 'local'}>
+            <span onMouseDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+              <CurrencyPick value={r.default || (r.role === 'quote' ? 'USD' : 'INR')} onChange={(v) => update(i, { default: v })} label={`${r.role === 'quote' ? 'Quote' : 'Local'} currency`} className="bg-white border border-amber-300 rounded px-1 py-0.5 text-[11px] font-semibold cursor-pointer max-w-[7.5rem]" />
+            </span>
+            <span className="text-[10px] font-normal text-slate-500">{r.role === 'quote' ? 'quote' : 'local'}</span>
+            {rate ? <span className="text-[10px] font-normal text-amber-800 tabular-nums whitespace-nowrap">= {fmt(rate, 4)} {cur.local}</span> : null}
+          </span>
+        );
+      }
       return (
         <span className="font-semibold" title="In a formula this cell means today's exchange rate (same as fx)">
           {r.default || (r.role === 'quote' ? 'USD' : 'INR')} ▾ <span className="text-[10px] font-normal text-slate-500">{r.role === 'quote' ? 'quote' : 'local'}</span>
@@ -345,6 +357,25 @@ export default function SheetEditor({ rows, setRows, fx, currencyPick: CurrencyP
       {row && (
         <div className="border-t border-slate-200 bg-slate-50 px-3 py-2 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10px] font-bold text-slate-500" data-sheet-settings>
           <div className="sm:col-span-2 text-[11px] text-slate-700">Row {sel.r + 1} settings · <span className="font-normal">{KIND_LABELS[row.kind]}</span></div>
+          {row.kind === 'number' && (
+            <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-md border border-blue-200 bg-blue-50/60 p-2" data-sheet-measure>
+              <label>Unit dropdown for people (MT / Kg / Quintal / Lbs)
+                <select value={row.measure || ''} onChange={(e) => update(sel.r, e.target.value ? { measure: e.target.value, base_unit: row.base_unit || (e.target.value === 'per_weight' ? 'KG' : 'MT') } : { measure: undefined, base_unit: undefined })} className={`${small} w-full font-normal`}>
+                  <option value="">None</option>
+                  <option value="weight">Weight (a quantity, e.g. 25 MT)</option>
+                  <option value="per_weight">Price per weight (e.g. 10 per kg)</option>
+                </select>
+              </label>
+              {row.measure && (
+                <label>Your formulas use this row in
+                  <select value={row.base_unit || 'MT'} onChange={(e) => update(sel.r, { base_unit: e.target.value })} className={`${small} w-full font-normal`}>
+                    {WEIGHT_UNITS.map((u) => <option key={u.code} value={u.code}>{row.measure === 'per_weight' ? `per ${u.label}` : u.label}</option>)}
+                  </select>
+                </label>
+              )}
+              {row.measure && <div className="sm:col-span-2 font-normal text-slate-600">People can type the value in any unit; it is changed to {row.measure === 'per_weight' ? 'per ' : ''}{(WEIGHT_UNITS.find((u) => u.code === (row.base_unit || 'MT')) || {}).label} before your formulas run, so the formulas stay the same.</div>}
+            </div>
+          )}
           {row.kind !== 'heading' && row.kind !== 'currency' && row.kind !== 'rate' && (
             <label>Unit (optional)<input value={row.unit || ''} onChange={(e) => update(sel.r, { unit: e.target.value })} placeholder={hasCurrency ? 'e.g. {quote}/MT or {local}/kg' : 'e.g. INR/kg'} className={`${small} w-full font-normal`} /></label>
           )}
