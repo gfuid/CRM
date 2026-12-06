@@ -37,6 +37,11 @@ const MAX_RANGE_DAYS = 100;
 const FEED_PAST_DAYS = 60;
 const FEED_FUTURE_DAYS = 180;
 const FEED_REFRESH_MS = 15 * 60 * 1000;
+// "Sign in with Google" calendars are read through Google's API, which is quick: every 5 minutes in the
+// background, and again whenever the calendar is opened if the last read is more than a minute old.
+const GOOGLE_REFRESH_MS = 5 * 60 * 1000;
+const GOOGLE_OPEN_FRESH_MS = 60 * 1000;
+const GOOGLE_OPEN_WAIT_MS = 4000;
 const FEED_MAX_BYTES = 5 * 1024 * 1024;
 const FINAL_STAGES = ['closed won', 'closed lost', 'won', 'lost', 'closed'];
 const ALLOWED_FEED_HOSTS = ['calendar.google.com', 'outlook.office365.com', 'outlook.live.com', 'outlook.office.com'];
@@ -359,11 +364,21 @@ const getCalendar = async (req, res) => {
     if (!people.length) return ApiResponse.error(res, 'That person is not in your company.', 404);
   }
 
-  // Old Google copies are refreshed in the background; this answer uses what is saved
+  // Two-way Google calendars are read again now (waiting a few seconds at most), so an event just made in
+  // Google shows when the calendar is opened. Secret-address (iCal) copies refresh in the background.
+  const waits = [];
   for (const p of people) {
     const feed = feedOf(p.id);
-    if (feed && Date.now() - (Date.parse(feed.last_try || feed.last_sync || 0) || 0) > FEED_REFRESH_MS + 5 * 60000) syncInBackground(feed);
+    if (!feed) continue;
+    const age = Date.now() - (Date.parse(feed.last_try || feed.last_sync || 0) || 0);
+    if (feed.provider === 'google_oauth') {
+      if (age > GOOGLE_OPEN_FRESH_MS && !syncing.has(feed.id)) {
+        syncing.add(feed.id);
+        waits.push(syncFeed(feed).finally(() => syncing.delete(feed.id)));
+      }
+    } else if (age > FEED_REFRESH_MS + 5 * 60000) syncInBackground(feed);
   }
+  if (waits.length) await Promise.race([Promise.allSettled(waits), new Promise((r) => { const t = setTimeout(r, GOOGLE_OPEN_WAIT_MS); if (t.unref) t.unref(); })]);
 
   const items = buildItems({ from, to, people, me, isOwner });
   const feeds = {};
@@ -771,7 +786,8 @@ const refreshAll = async (now = Date.now()) => {
     }
     if (syncing.has(feed.id)) continue;
     const last = Date.parse(feed.last_try || feed.last_sync || 0) || 0;
-    if (now - last < FEED_REFRESH_MS - 30000) {
+    const every = feed.provider === 'google_oauth' ? GOOGLE_REFRESH_MS : FEED_REFRESH_MS;
+    if (now - last < every - 30000) {
       // Between reads, two-way calendars still send CRM changes (task done, follow-up moved…)
       if (feed.provider === 'google_oauth' && !feed.last_error) {
         syncing.add(feed.id);

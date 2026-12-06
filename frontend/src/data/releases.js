@@ -14,6 +14,19 @@
  */
 export const RELEASES = [
   {
+    id: 'google-calendar-faster-sync',
+    date: '2026-12-06',
+    roles: ['owner', 'staff'],
+    tab: 'calendar',
+    cta: 'Open Calendar',
+    title: 'Google Calendar events now show up faster',
+    summary: 'If you connected with “Sign in with Google”, events you add in Google Calendar now appear in the CRM calendar when you open it.',
+    points: [
+      'The CRM reads your Google Calendar again each time you open Calendar (and every 5 minutes in the background).',
+      'Coming back to the CRM tab after adding an event in Google refreshes the calendar by itself.',
+    ],
+  },
+  {
     id: 'live-exchange-rates',
     date: '2026-12-03',
     roles: ['owner', 'staff'],

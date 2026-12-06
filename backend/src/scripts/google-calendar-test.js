@@ -160,6 +160,14 @@ const byKey = (prefix) => crmEvents().find((e) => String(e.extendedProperties.pr
   const gItems = cal.items.filter((i) => i.source === 'google');
   rec('GC-06', 'Staff', 'The CRM shows the person\'s own Google events but not its own copies (no doubles)', 'Dentist only', gItems.map((i) => i.title).join(','), gItems.length === 1 && gItems[0].title === 'Dentist' && gItems[0].time === '10:00' && cal.feeds[s1.id].two_way === true);
 
+  // An event made in Google after connecting shows as soon as the calendar is opened (last read > 1 minute ago)
+  addUserEvent('Buyer call from Google', new Date(`${shift(3)}T17:00:00+05:30`).toISOString(), new Date(`${shift(3)}T17:30:00+05:30`).toISOString());
+  const before = (await call('GET', `/calendar?from=${shift(-1)}&to=${shift(10)}`, S1)).data.data.items.some((i) => i.title === 'Buyer call from Google');
+  const f16 = dataStore.waRecords.find((r) => r.kind === 'cal_feed' && r.user_id === s1.id);
+  Object.assign(f16, { last_try: new Date(Date.now() - 2 * 60000).toISOString(), last_sync: new Date(Date.now() - 2 * 60000).toISOString() });
+  const after = (await call('GET', `/calendar?from=${shift(-1)}&to=${shift(10)}`, S1)).data.data.items.find((i) => i.title === 'Buyer call from Google');
+  rec('GC-16', 'Staff', 'A new Google event shows when the calendar is opened (read again if the last read is over a minute old)', 'not within the minute / shown at 17:00 after', `${before} / ${after && after.time}`, before === false && after && after.time === '17:00' && after.source === 'google');
+
   // 2. Changes flow to Google
   const callsBefore = google.calls.length;
   const nothing = await calCtl._internal.pushGoogle(dataStore.waRecords.find((r) => r.kind === 'cal_feed' && r.user_id === s1.id));

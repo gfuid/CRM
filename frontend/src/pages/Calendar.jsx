@@ -511,6 +511,19 @@ export default function Calendar() {
     return () => { live = false; };
   }, [range.from, range.to, person, reload]);
 
+  // Coming back to this tab (e.g. after adding an event in Google Calendar): load again, at most every 30 s
+  useEffect(() => {
+    let last = Date.now();
+    const back = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - last < 30000) return;
+      last = Date.now();
+      setReload((n) => n + 1);
+    };
+    document.addEventListener('visibilitychange', back);
+    window.addEventListener('focus', back);
+    return () => { document.removeEventListener('visibilitychange', back); window.removeEventListener('focus', back); };
+  }, []);
+
   // Back from Google sign-in: /?tab=calendar&gcal=connected|error&msg=…
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
