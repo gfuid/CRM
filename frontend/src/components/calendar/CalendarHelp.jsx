@@ -31,7 +31,8 @@ const Ring = ({ className = '' }) => <span className={`absolute rounded-lg ring-
 /* ------------------------------------------------------------------ */
 
 export function CalendarFlow({ compact = false, twoWay = false, oauthAvailable = false }) {
-  const both = twoWay;
+  // With Sign in with Google on offer the picture shows how it works after connecting (both ways)
+  const both = twoWay || oauthAvailable;
   return (
     <div className={`grid ${compact ? 'gap-2' : 'gap-3'} text-[11px] text-slate-600 dark:text-slate-300`} data-cal-flow>
       <div className="flex items-stretch gap-2">
@@ -53,7 +54,7 @@ export function CalendarFlow({ compact = false, twoWay = false, oauthAvailable =
         {both ? (
           <li className="flex gap-1.5"><Check size={13} className="text-emerald-600 shrink-0 mt-px" /><span><b>CRM → Google.</b> Your CRM tasks, follow-ups, lead calls and entries are added to your Google Calendar (you choose which), so your phone reminds you. Your own Google events are never changed.</span></li>
         ) : oauthAvailable ? (
-          <li className="flex gap-1.5"><Check size={13} className="text-emerald-600 shrink-0 mt-px" /><span><b>CRM → Google</b> only with <b>Sign in with Google</b>: then your CRM tasks, follow-ups and entries also go to your Google Calendar. With the secret address, CRM entries stay in the CRM.</span></li>
+          <li className="flex gap-1.5"><Check size={13} className="text-emerald-600 shrink-0 mt-px" /><span><b>CRM → Google.</b> After <b>Sign in with Google</b>, your CRM tasks, follow-ups and entries also go to your Google Calendar, so your phone reminds you.</span></li>
         ) : (
           <li className="flex gap-1.5"><X size={13} className="text-rose-500 shrink-0 mt-px" /><span><b>CRM → Google does not.</b> Entries you add in the CRM stay in the CRM. The CRM can only read your Google Calendar, never change or add to it.</span></li>
         )}
@@ -206,7 +207,7 @@ export function GoogleSetupSteps({ columns = 1 }) {
 /* Starting with Google Calendar                                       */
 /* ------------------------------------------------------------------ */
 
-export function NoGoogleCalendarYet() {
+export function NoGoogleCalendarYet({ oauthAvailable = false }) {
   return (
     <div className="space-y-2 text-[11.5px] text-slate-600 dark:text-slate-300" data-cal-start>
       <p><b>Every Gmail account already has a Google Calendar.</b> There is nothing to create. If you have a Gmail address, you have a calendar.</p>
@@ -216,11 +217,13 @@ export function NoGoogleCalendarYet() {
         <li>Press <b className="inline-flex items-center gap-0.5"><Plus size={11} /> Create</b> (on the phone: the big <b>+</b> button) → <b>Event</b>.</li>
         <li>Type what it is, pick the date and time, and <b>Save</b>.</li>
       </ol>
-      <p>After you connect it once (steps above), every event you add like this also shows in your CRM calendar.</p>
+      <p>After you connect it once ({oauthAvailable ? 'Sign in with Google above' : 'steps above'}), every event you add like this also shows in your CRM calendar.</p>
+      {!oauthAvailable && (
       <div className="grid sm:grid-cols-2 gap-2 pt-1">
         <div className="flex gap-2 rounded-lg border border-slate-200 dark:border-slate-700 p-2"><Monitor size={15} className="shrink-0 text-slate-400" /><span><b>Connecting needs a computer</b> (once). The secret address is only in Google Calendar on the web, not in the phone app.</span></div>
         <div className="flex gap-2 rounded-lg border border-slate-200 dark:border-slate-700 p-2"><Smartphone size={15} className="shrink-0 text-slate-400" /><span><b>Only a phone?</b> Open Chrome → calendar.google.com → menu <b>⋮</b> → tick <b>Desktop site</b>, then follow the steps.</span></div>
       </div>
+      )}
     </div>
   );
 }

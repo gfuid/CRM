@@ -1,9 +1,9 @@
 /**
  * "What's new" release notes, newest first.
  *
- * Add one entry in the same change that puts a feature live. Every user who signed up before `date` sees it
- * once in a popup after their next login (the server remembers who saw what), and it stays listed in
- * Help & Support → What's new. Plain English only.
+ * Add one entry in the same change that puts a feature live. Users who log in within POPUP_DAYS of `date` see it
+ * once in a popup (the server remembers who saw what); it always stays listed in Help & Support → What's new.
+ * Small or basic improvements use popup: false, so they are only listed and never interrupt anyone. Plain English only.
  *
  *   id      unique, lower-case letters, numbers and dashes (never reuse or change it)
  *   date    YYYY-MM-DD, the day it went live
@@ -11,6 +11,7 @@
  *   tab     optional: the section it belongs to (also hides the note from staff who cannot open that section)
  *   cta     optional button text that opens `tab`
  *   points  short bullet points; or { owner: [...], staff: [...] } when owners and staff get different text
+ *   popup   optional: false = list it in What's new only, no popup
  */
 export const RELEASES = [
   {
@@ -18,26 +19,9 @@ export const RELEASES = [
     date: '2026-12-06',
     roles: ['owner', 'staff'],
     tab: 'calendar',
-    cta: 'Open Calendar',
-    title: 'Google Calendar changes now appear within seconds',
-    summary: 'If you connected with “Sign in with Google”, an event you add, move or delete in Google Calendar now shows on the CRM calendar within a few seconds, without refreshing the page.',
-    points: [
-      'Google tells the CRM as soon as your calendar changes, and an open Calendar page updates by itself.',
-      'Entries your teammates add in the CRM also appear on your open Calendar page straight away.',
-    ],
-  },
-  {
-    id: 'google-calendar-faster-sync',
-    date: '2026-12-06',
-    roles: ['owner', 'staff'],
-    tab: 'calendar',
-    cta: 'Open Calendar',
-    title: 'Google Calendar events now show up faster',
-    summary: 'If you connected with “Sign in with Google”, events you add in Google Calendar now appear in the CRM calendar when you open it.',
-    points: [
-      'The CRM reads your Google Calendar again each time you open Calendar (and every 5 minutes in the background).',
-      'Coming back to the CRM tab after adding an event in Google refreshes the calendar by itself.',
-    ],
+    popup: false,
+    title: 'Google Calendar updates within seconds',
+    summary: 'With “Sign in with Google”, events you add, move or delete in Google Calendar show on the CRM calendar within a few seconds. Connecting is now one step: Sign in with Google.',
   },
   {
     id: 'live-exchange-rates',
@@ -95,9 +79,17 @@ export const releasesFor = ({ isOwner, canSee = () => true }) =>
 /** Bullet points for this person. */
 export const pointsFor = (r, isOwner) => (Array.isArray(r.points) ? r.points : (r.points && (isOwner ? r.points.owner : r.points.staff)) || []);
 
-/** Notes to show in the popup: not seen yet, and released on or after the day the person joined. */
-export const unseenReleases = ({ isOwner, canSee, seen = [], joinedAt }) => {
+/** A note pops up only during its first POPUP_DAYS days (release day included); later it is only listed. */
+export const POPUP_DAYS = 3;
+const localToday = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const daysFrom = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 864e5);
+
+/** Notes to show in the popup: not seen yet, meant for a popup, still recent, and released on or after the day the person joined. */
+export const unseenReleases = ({ isOwner, canSee, seen = [], joinedAt, today = localToday() }) => {
   const joined = dayOf(joinedAt);
   const seenSet = new Set(seen);
-  return releasesFor({ isOwner, canSee }).filter((r) => !seenSet.has(r.id) && (!joined || r.date >= joined));
+  return releasesFor({ isOwner, canSee }).filter((r) => !seenSet.has(r.id)
+    && r.popup !== false
+    && daysFrom(r.date, today) < POPUP_DAYS
+    && (!joined || r.date >= joined));
 };

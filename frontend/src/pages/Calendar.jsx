@@ -351,20 +351,14 @@ function GoogleConnect({ isOwner, onClose, onChanged }) {
           </div>
         )}
 
-        {status && !twoWay && (oauth ? (
-          <details className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 group" data-cal-secret>
-            <summary className="cursor-pointer font-semibold text-slate-800 dark:text-slate-100 list-none flex items-center justify-between">
-              Other way: secret address (read only, for work accounts that block sign-in)
-              <ChevronRight size={14} className="transition-transform group-open:rotate-90" />
-            </summary>
-            <div className="pt-3 space-y-3"><SecretAddressSteps connected={status.connected} />{secretForm}</div>
-          </details>
-        ) : (
+        {/* With Sign in with Google available it is the only way to connect; the secret address is the
+            fallback only on a server without Google keys (people already on it keep working). */}
+        {status && !twoWay && !oauth && (
           <>
             <SecretAddressSteps connected={status.connected} />
             {secretForm}
           </>
-        ))}
+        )}
 
         {status && !status.connected && (
           <details className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 group" data-cal-start-help>
@@ -372,14 +366,14 @@ function GoogleConnect({ isOwner, onClose, onChanged }) {
               Never used Google Calendar? Start here
               <ChevronRight size={14} className="transition-transform group-open:rotate-90" />
             </summary>
-            <div className="pt-2"><NoGoogleCalendarYet /></div>
+            <div className="pt-2"><NoGoogleCalendarYet oauthAvailable={oauth} /></div>
           </details>
         )}
 
         <div className="rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-3 space-y-1">
           <div className="font-semibold text-slate-700 dark:text-slate-200">Good to know</div>
           <ul className="list-disc pl-4 space-y-0.5">
-            {twoWay
+            {twoWay || (oauth && !status?.connected)
               ? <li>The CRM reads your Google events and keeps its own items in your Google Calendar. It never changes or deletes your own Google events.</li>
               : <li>With the secret address the CRM only <b>reads</b> your Google Calendar. Entries you add in the CRM stay in the CRM.</li>}
             {isOwner
