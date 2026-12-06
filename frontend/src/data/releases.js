@@ -1,9 +1,9 @@
 /**
  * "What's new" release notes, newest first.
  *
- * Add one entry in the same change that puts a feature live. Users who log in within POPUP_DAYS of `date` see it
- * once in a popup (the server remembers who saw what); it always stays listed in Help & Support → What's new.
- * Small or basic improvements use popup: false, so they are only listed and never interrupt anyone. Plain English only.
+ * Add one entry in the same change that puts a feature live. It is listed in Help & Support → What's new.
+ * There is no popup by default (owner, 2026-12-06: no popups). Only a note with popup: true pops up, once,
+ * for people who log in within POPUP_DAYS of `date` (the server remembers who saw what). Plain English only.
  *
  *   id      unique, lower-case letters, numbers and dashes (never reuse or change it)
  *   date    YYYY-MM-DD, the day it went live
@@ -11,7 +11,7 @@
  *   tab     optional: the section it belongs to (also hides the note from staff who cannot open that section)
  *   cta     optional button text that opens `tab`
  *   points  short bullet points; or { owner: [...], staff: [...] } when owners and staff get different text
- *   popup   optional: false = list it in What's new only, no popup
+ *   popup   optional: true = also show it once in a popup after login (only for a really big change)
  */
 export const RELEASES = [
   {
@@ -19,7 +19,6 @@ export const RELEASES = [
     date: '2026-12-06',
     roles: ['owner', 'staff'],
     tab: 'calendar',
-    popup: false,
     title: 'Google Calendar updates within seconds',
     summary: 'With “Sign in with Google”, events you add, move or delete in Google Calendar show on the CRM calendar within a few seconds. Connecting is now one step: Sign in with Google.',
   },
@@ -84,12 +83,12 @@ export const POPUP_DAYS = 3;
 const localToday = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 const daysFrom = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 864e5);
 
-/** Notes to show in the popup: not seen yet, meant for a popup, still recent, and released on or after the day the person joined. */
+/** Notes to show in the popup: not seen yet, marked popup: true, still recent, and released on or after the day the person joined. */
 export const unseenReleases = ({ isOwner, canSee, seen = [], joinedAt, today = localToday() }) => {
   const joined = dayOf(joinedAt);
   const seenSet = new Set(seen);
   return releasesFor({ isOwner, canSee }).filter((r) => !seenSet.has(r.id)
-    && r.popup !== false
+    && r.popup === true
     && daysFrom(r.date, today) < POPUP_DAYS
     && (!joined || r.date >= joined));
 };
