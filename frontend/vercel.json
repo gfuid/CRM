@@ -18,6 +18,10 @@
       "destination": "https://crm-ep4i.onrender.com/api/v1/calendar/google/callback"
     },
     {
+      "source": "/oauth/google/notify",
+      "destination": "https://crm-ep4i.onrender.com/api/v1/calendar/google/notify"
+    },
+    {
       "source": "/privacy",
       "destination": "/privacy.html"
     },

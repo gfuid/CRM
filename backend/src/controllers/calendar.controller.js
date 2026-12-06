@@ -42,6 +42,12 @@ const FEED_REFRESH_MS = 15 * 60 * 1000;
 const GOOGLE_REFRESH_MS = 5 * 60 * 1000;
 const GOOGLE_OPEN_FRESH_MS = 60 * 1000;
 const GOOGLE_OPEN_WAIT_MS = 4000;
+// Instant updates from Google: Google calls our web hook when the person's calendar changes (a "watch channel").
+// A channel lasts up to 7 days, so it is renewed a day before it ends; a failed attempt is retried after 6 hours.
+const WATCH_TTL_SEC = 7 * 24 * 3600;
+const WATCH_RENEW_MS = 24 * 3600 * 1000;
+const WATCH_RETRY_MS = 6 * 3600 * 1000;
+const NOTIFY_DELAY_MS = 700;
 const FEED_MAX_BYTES = 5 * 1024 * 1024;
 const FINAL_STAGES = ['closed won', 'closed lost', 'won', 'lost', 'closed'];
 const ALLOWED_FEED_HOSTS = ['calendar.google.com', 'outlook.office365.com', 'outlook.live.com', 'outlook.office.com'];
@@ -238,6 +244,7 @@ const feedStatus = (feed) => (feed
     push: feed.provider === 'google_oauth' ? { ...DEFAULT_PUSH, ...(feed.push || {}) } : undefined,
     pushed: feed.provider === 'google_oauth' ? Object.keys(feed.push_map || {}).length : undefined,
     last_push: feed.last_push || null,
+    instant: feed.provider === 'google_oauth' ? Boolean(feed.watch && feed.watch.expires > Date.now()) : undefined,
     label: feed.label || '',
     events: Array.isArray(feed.events) ? feed.events.length : 0,
     last_sync: feed.last_sync || null,
@@ -246,6 +253,59 @@ const feedStatus = (feed) => (feed
     oauth_available: gcal.ready(),
   }
   : { connected: false, oauth_available: gcal.ready() });
+
+/* ------------------------------------------------------------------ */
+/* Live updates to open calendars                                      */
+/* ------------------------------------------------------------------ */
+
+// Every open Calendar page keeps one stream open (GET /calendar/live). When something on a company's calendar
+// changes (an event arrives from Google, an entry is added), each open page of that company is told to load again.
+const liveStreams = new Map(); // ownerId -> Set(res)
+const MAX_STREAMS_PER_COMPANY = 200;
+let liveSeq = 0;
+const notifyCompany = (ownerId) => {
+  const set = ownerId && liveStreams.get(ownerId);
+  if (!set || !set.size) return;
+  liveSeq += 1;
+  for (const r of set) {
+    try { r.write(`data: {"v":${liveSeq}}\n\n`); } catch { /* closed */ }
+  }
+};
+let heartbeat = null;
+const ensureHeartbeat = () => {
+  if (heartbeat) return;
+  // A comment line every 20 s keeps proxies from closing a quiet stream
+  heartbeat = setInterval(() => {
+    for (const set of liveStreams.values()) for (const r of set) { try { r.write(': ping\n\n'); } catch { /* closed */ } }
+  }, 20000);
+  if (heartbeat.unref) heartbeat.unref();
+};
+
+/** GET /calendar/live - server-sent events: "data: {v}" whenever this company's calendar changes. */
+const liveCalendar = (req, res) => {
+  const { ownerId } = req.cal;
+  let set = liveStreams.get(ownerId);
+  if (!set) { set = new Set(); liveStreams.set(ownerId, set); }
+  if (set.size >= MAX_STREAMS_PER_COMPANY) return ApiResponse.error(res, 'Too many open calendars.', 429);
+  res.status(200).set({
+    'Content-Type': 'text/event-stream',
+    // no-transform: the compression middleware leaves the stream alone, so each message goes out at once
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  if (res.flushHeaders) res.flushHeaders();
+  res.write('retry: 3000\n: open\n\n');
+  set.add(res);
+  ensureHeartbeat();
+  const close = () => {
+    set.delete(res);
+    if (!set.size && liveStreams.get(ownerId) === set) liveStreams.delete(ownerId);
+  };
+  req.on('close', close);
+  res.on('error', close);
+  return undefined;
+};
 
 /* ------------------------------------------------------------------ */
 /* Calendar items                                                      */
@@ -442,6 +502,7 @@ const createEvent = async (req, res) => {
     created_by: me.id, created_by_name: me.name || '', created_at: now, updated_at: now,
   });
   pushSoon(rec.user_id);
+  notifyCompany(ownerId);
   return ApiResponse.success(res, rec, 'Added to the calendar', 201);
 };
 
@@ -463,6 +524,7 @@ const updateEvent = async (req, res) => {
   const rec = save({ ...f.rec, ...r.value, updated_at: new Date().toISOString() });
   pushSoon(rec.user_id);
   if (f.rec.user_id !== rec.user_id) pushSoon(f.rec.user_id);
+  notifyCompany(req.cal.ownerId);
   return ApiResponse.success(res, rec, 'Entry updated');
 };
 
@@ -471,6 +533,7 @@ const deleteEvent = async (req, res) => {
   if (f.error) return ApiResponse.error(res, f.error, f.status);
   remove(f.rec.id);
   pushSoon(f.rec.user_id);
+  notifyCompany(req.cal.ownerId);
   return ApiResponse.success(res, { id: f.rec.id }, 'Entry deleted');
 };
 
@@ -521,18 +584,23 @@ const disconnectFeed = async (req, res) => {
   let removed = 0;
   if (feed && feed.provider === 'google_oauth') {
     const refresh = decryptSecret(feed.token_enc);
-    // Take the CRM-made events out of Google too (unless asked to keep them), then give Google access back
-    if (refresh && !(req.query.keep === '1' || (req.body && req.body.keep_in_google))) {
+    const keep = req.query.keep === '1' || (req.body && req.body.keep_in_google);
+    if (refresh) {
       try {
         const tok = await gcal.accessToken(refresh);
-        for (const v of Object.values(feed.push_map || {}).slice(0, 500)) {
-          try { await gcal.deleteEvent(tok, v.g); removed += 1; } catch { /* skip */ }
+        // Google stops sending change notices for this calendar
+        if (feed.watch) await gcal.stopChannel(tok, feed.watch.id, feed.watch.resource_id);
+        // Take the CRM-made events out of Google too (unless asked to keep them), then give Google access back
+        if (!keep) {
+          for (const v of Object.values(feed.push_map || {}).slice(0, 500)) {
+            try { await gcal.deleteEvent(tok, v.g); removed += 1; } catch { /* skip */ }
+          }
         }
       } catch { /* access already gone */ }
+      await gcal.revoke(refresh);
     }
-    if (refresh) await gcal.revoke(refresh);
   }
-  if (feed) remove(feed.id);
+  if (feed) { remove(feed.id); notifyCompany(feed.owner_id); }
   const extra = removed ? ` ${removed} CRM item${removed === 1 ? ' was' : 's were'} removed from Google Calendar.` : '';
   return ApiResponse.success(res, { connected: false, oauth_available: gcal.ready() }, `Your calendar is disconnected and its saved events are deleted from the CRM.${extra}`);
 };
@@ -665,8 +733,11 @@ const syncGoogle = async (feed, now = Date.now()) => {
     const events = await gcal.listEvents(token, isoAt(addDays(today, -FEED_PAST_DAYS), '00:00'), isoAt(addDays(today, FEED_FUTURE_DAYS), '00:00'));
     const fresh = feedOf(feed.user_id);
     if (!fresh) return false;
+    const changed = sha(events) !== sha(fresh.events || []);
     const saved = save({ ...fresh, events, last_sync: stamp, last_try: stamp, last_error: '' });
+    if (changed) notifyCompany(saved.owner_id);
     await pushGoogle(saved, now, token);
+    await ensureWatch(feedOf(feed.user_id), token, now);
     return true;
   } catch (e) {
     const fresh = feedOf(feed.user_id);
@@ -693,6 +764,69 @@ const pushSoon = (userId, delay = 3000) => {
   }, delay);
   if (t.unref) t.unref();
   pushTimers.set(userId, t);
+};
+
+/* Instant updates from Google (watch channel + web hook) */
+
+// Google calls this address on our own domain; a Vercel rewrite (frontend/vercel.json) passes it on to
+// POST /api/v1/calendar/google/notify. GOOGLE_WEBHOOK_URL can point elsewhere; GOOGLE_PUSH_DISABLED=true turns it off.
+const webhookUrl = () => String(process.env.GOOGLE_WEBHOOK_URL || `${config.appUrl}/oauth/google/notify`).trim();
+const instantOn = () => process.env.GOOGLE_PUSH_DISABLED !== 'true' && /^https:\/\//i.test(webhookUrl());
+const hashToken = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
+
+/** Make sure Google is watching this person's calendar (new channel when there is none or it ends within a day). Never throws. */
+const ensureWatch = async (feed, token, now = Date.now()) => {
+  if (!feed || feed.provider !== 'google_oauth' || !instantOn()) return;
+  const old = feed.watch;
+  if (old && old.address === webhookUrl() && old.expires - now > WATCH_RENEW_MS) return;
+  if (feed.watch_failed_at && now - Date.parse(feed.watch_failed_at) < WATCH_RETRY_MS) return;
+  const id = crypto.randomUUID();
+  const secret = crypto.randomBytes(24).toString('hex');
+  try {
+    const r = await gcal.watchEvents(token, { id, address: webhookUrl(), secret, ttlSec: WATCH_TTL_SEC });
+    const fresh = feedOf(feed.user_id);
+    if (!fresh) { await gcal.stopChannel(token, id, r.resourceId); return; }
+    save({
+      ...fresh,
+      watch: { id, resource_id: r.resourceId || '', expires: Number(r.expiration) || now + WATCH_TTL_SEC * 1000, token_hash: hashToken(secret), address: webhookUrl() },
+      watch_error: '', watch_failed_at: null,
+    });
+    if (old && old.id) await gcal.stopChannel(token, old.id, old.resource_id);
+  } catch (e) {
+    const fresh = feedOf(feed.user_id);
+    if (fresh) save({ ...fresh, watch_error: String(e.message || 'Google did not accept the watch').slice(0, 300), watch_failed_at: new Date(now).toISOString() });
+  }
+};
+
+/** Read one person's Google calendar again shortly (several notices in a row become one read). */
+const readTimers = new Map();
+const readSoon = (userId, delay = NOTIFY_DELAY_MS) => {
+  clearTimeout(readTimers.get(userId));
+  const t = setTimeout(async () => {
+    readTimers.delete(userId);
+    const f = feedOf(userId);
+    if (!f || f.provider !== 'google_oauth') return;
+    if (syncing.has(f.id)) { readSoon(userId, 1500); return; }
+    syncing.add(f.id);
+    try { await syncGoogle(f); } finally { syncing.delete(f.id); }
+  }, delay);
+  if (t.unref) t.unref();
+  readTimers.set(userId, t);
+};
+
+/** Public: Google's change notice. Answers at once; the read happens just after. */
+const googleNotify = (req, res) => {
+  res.status(200).end();
+  const channel = String(req.get('x-goog-channel-id') || '');
+  const token = String(req.get('x-goog-channel-token') || '');
+  const state = String(req.get('x-goog-resource-state') || '');
+  if (!channel || !token || state === 'sync') return; // "sync" only confirms a new channel
+  const feed = all().find((r) => r.kind === 'cal_feed' && r.provider === 'google_oauth' && r.watch && r.watch.id === channel);
+  if (!feed) return;
+  const a = Buffer.from(hashToken(token));
+  const b = Buffer.from(String(feed.watch.token_hash || ''));
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return;
+  readSoon(feed.user_id);
 };
 
 // Google needs the callback on our own domain: crm.travel-trade.co.in/oauth/google/callback is passed on to
@@ -820,8 +954,10 @@ module.exports = {
   disconnectFeed,
   startGoogle,
   googleCallback,
+  googleNotify,
+  liveCalendar,
   updateFeedSettings,
   startCalendarSync,
   // for tests
-  _internal: { checkFeedUrl, buildItems, normTime, dayOf, refreshAll, fetchFeed, pushGoogle, desiredPushes, makeState },
+  _internal: { checkFeedUrl, buildItems, normTime, dayOf, refreshAll, fetchFeed, pushGoogle, desiredPushes, makeState, ensureWatch, liveStreams },
 };

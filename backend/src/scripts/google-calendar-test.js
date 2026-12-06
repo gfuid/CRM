@@ -34,6 +34,8 @@ const google = {
   revoked: [],
   tokenMode: 'ok', // ok | invalid_grant | no_scope
   calls: [],
+  channels: [], // watch channels the CRM asked for
+  stopped: [],
 };
 const addUserEvent = (summary, startIso, endIso, extra = {}) => {
   const id = `ev${google.nextId++}`;
@@ -65,6 +67,12 @@ global.fetch = async (url, opts = {}) => {
   if (path === '/revoke') { google.revoked.push(new URLSearchParams(String(opts.body)).get('token')); return json(200, {}); }
   const auth = (opts.headers && (opts.headers.Authorization || opts.headers.authorization)) || '';
   if (!/^Bearer acc-/.test(auth)) return json(401, { error: { message: 'Invalid Credentials' } });
+  if (path === '/cal/calendars/primary/events/watch' && method === 'POST') {
+    const b = JSON.parse(opts.body);
+    google.channels.push(b);
+    return json(200, { kind: 'api#channel', id: b.id, resourceId: `res-${google.channels.length}`, expiration: String(Date.now() + 7 * 864e5) });
+  }
+  if (path === '/cal/channels/stop' && method === 'POST') { google.stopped.push(JSON.parse(opts.body).id); return new Response(null, { status: 204 }); }
   if (path.startsWith('/cal/calendars/primary/events')) {
     const id = decodeURIComponent((path.split('?')[0].split('/events/')[1]) || '');
     if (method === 'GET' && !id) {
@@ -168,6 +176,36 @@ const byKey = (prefix) => crmEvents().find((e) => String(e.extendedProperties.pr
   const after = (await call('GET', `/calendar?from=${shift(-1)}&to=${shift(10)}`, S1)).data.data.items.find((i) => i.title === 'Buyer call from Google');
   rec('GC-16', 'Staff', 'A new Google event shows when the calendar is opened (read again if the last read is over a minute old)', 'not within the minute / shown at 17:00 after', `${before} / ${after && after.time}`, before === false && after && after.time === '17:00' && after.source === 'google');
 
+  // Instant: Google watches the calendar and calls the CRM; open calendars are told at once
+  const f17 = dataStore.waRecords.find((r) => r.kind === 'cal_feed' && r.user_id === s1.id);
+  const ch = google.channels[google.channels.length - 1];
+  const st17 = (await call('GET', '/calendar/feed', S1)).data.data;
+  rec('GC-17', 'Server', 'After connecting, Google is asked to send change notices to the CRM web hook on our domain; the secret is stored only hashed', 'watch on crm.example.test/oauth/google/notify, instant=true',
+    `${ch && ch.type} ${ch && ch.address} instant=${st17.instant} plain=${ch ? JSON.stringify(f17).includes(ch.token) : '?'}`,
+    ch && ch.type === 'web_hook' && ch.address === 'https://crm.example.test/oauth/google/notify' && Number(ch.params.ttl) === 604800 && f17.watch && f17.watch.id === ch.id && !JSON.stringify(f17).includes(ch.token) && st17.instant === true);
+
+  const ac = new AbortController();
+  let streamText = '';
+  const live = await realFetch(`${BASE}/calendar/live`, { headers: { Authorization: `Bearer ${A}` }, signal: ac.signal });
+  (async () => { try { const rd = live.body.getReader(); const dec = new TextDecoder(); for (;;) { const { value, done } = await rd.read(); if (done) break; streamText += dec.decode(value, { stream: true }); } } catch { /* aborted */ } })();
+  await new Promise((r) => setTimeout(r, 200));
+  const notify = (headers) => realFetch(`${BASE}/calendar/google/notify`, { method: 'POST', headers });
+  // A fake notice with the wrong secret does nothing
+  addUserEvent('Sample pickup (Google)', new Date(`${shift(5)}T12:00:00+05:30`).toISOString(), new Date(`${shift(5)}T12:30:00+05:30`).toISOString());
+  const reads0 = google.calls.filter((c) => c === 'GET /cal/calendars/primary/events').length;
+  const bad = await notify({ 'X-Goog-Channel-ID': ch.id, 'X-Goog-Channel-Token': 'wrong', 'X-Goog-Resource-State': 'exists' });
+  await new Promise((r) => setTimeout(r, 1200));
+  const reads1 = google.calls.filter((c) => c === 'GET /cal/calendars/primary/events').length;
+  rec('GC-18', 'Server', 'A change notice with a wrong secret is answered but ignored (no read, nothing shown)', '200, 0 reads, no data message', `${bad.status} reads=${reads1 - reads0} msg=${/data:/.test(streamText)}`, bad.status === 200 && reads1 === reads0 && !/data:/.test(streamText));
+  const t0 = Date.now();
+  const good = await notify({ 'X-Goog-Channel-ID': ch.id, 'X-Goog-Channel-Token': ch.token, 'X-Goog-Resource-State': 'exists' });
+  while (!/data:/.test(streamText) && Date.now() - t0 < 5000) await new Promise((r) => setTimeout(r, 50));
+  const ms = Date.now() - t0;
+  const shown = dataStore.waRecords.find((r) => r.kind === 'cal_feed' && r.user_id === s1.id).events.some((e) => e.title === 'Sample pickup (Google)');
+  ac.abort();
+  rec('GC-19', 'Owner', 'A Google change notice makes the CRM read the calendar and tell the open calendar page within about a second', '200, event saved, page told < 2 s', `${good.status} shown=${shown} ${ms}ms ${live.headers.get('content-type')}`,
+    good.status === 200 && shown && /data:/.test(streamText) && ms < 2000 && /text\/event-stream/.test(live.headers.get('content-type') || ''));
+
   // 2. Changes flow to Google
   const callsBefore = google.calls.length;
   const nothing = await calCtl._internal.pushGoogle(dataStore.waRecords.find((r) => r.kind === 'cal_feed' && r.user_id === s1.id));
@@ -209,6 +247,7 @@ const byKey = (prefix) => crmEvents().find((e) => String(e.extendedProperties.pr
   const off = await call('DELETE', '/calendar/feed', S1);
   rec('GC-14', 'Staff', 'Disconnect removes the CRM copies from Google, gives the Google access back and deletes the saved link', `200, ${left} removed, revoked, no feed`, `${resync.status} ${off.status} left=${crmEvents().filter((e) => e.extendedProperties.private.crm_key !== 'task:old').length} revoked=${google.revoked.includes(REFRESH)} feed=${dataStore.waRecords.some((r) => r.kind === 'cal_feed' && r.user_id === s1.id)}`,
     resync.status === 200 && off.status === 200 && crmEvents().filter((e) => e.extendedProperties.private.crm_key !== 'task:old').length === 0 && google.revoked.includes(REFRESH) && !dataStore.waRecords.some((r) => r.kind === 'cal_feed' && r.user_id === s1.id) && google.events.has('ev1'));
+  rec('GC-20', 'Server', 'Disconnect also tells Google to stop sending change notices', 'channel stopped', google.stopped.join(','), google.stopped.includes(ch.id));
   rec('GC-15', 'Server', 'The person\'s own Google events are never touched', 'Dentist still there', google.events.get('ev1')?.summary, google.events.get('ev1')?.summary === 'Dentist');
 
   server.close();

@@ -3,6 +3,7 @@
  *
  * Needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (Google Cloud → APIs & Services → Credentials → OAuth client, "Web application").
  * Scope: calendar.events (read the person's events, and add / change / delete the events the CRM itself made) + email.
+ * Instant updates: events.watch sends a web hook to the CRM when the person's calendar changes.
  * GOOGLE_OAUTH_DIALOG / GOOGLE_TOKEN_URL / GOOGLE_CAL_API / GOOGLE_USERINFO_URL / GOOGLE_REVOKE_URL can point to a fake server in tests.
  */
 
@@ -149,10 +150,23 @@ const deleteEvent = async (token, id) => {
   }
 };
 
+/**
+ * Ask Google to tell the CRM (a POST to `address`) whenever the person's main calendar changes.
+ * Google sends the channel id and our secret token back as X-Goog-Channel-ID / X-Goog-Channel-Token headers.
+ * Returns { resourceId, expiration } (expiration in ms since 1970, as a string).
+ */
+const watchEvents = async (token, { id, address, secret, ttlSec }) => api(token, 'POST', '/calendars/primary/events/watch', {
+  id, type: 'web_hook', address, token: secret, params: { ttl: String(ttlSec) },
+});
+/** Stop a watch channel (never throws: an expired or unknown channel is fine). */
+const stopChannel = async (token, id, resourceId) => {
+  try { await api(token, 'POST', '/channels/stop', { id, resourceId }); } catch { /* already gone */ }
+};
+
 const revoke = async (refreshToken) => {
   try {
     await fetch(revokeUrl(), { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: refreshToken }).toString(), signal: AbortSignal.timeout(10000) });
   } catch { /* the token is deleted on our side anyway */ }
 };
 
-module.exports = { ready, loginUrl, exchangeCode, accessToken, emailOf, listEvents, insertEvent, patchEvent, deleteEvent, revoke, CRM_MARK, SCOPES };
+module.exports = { ready, loginUrl, exchangeCode, accessToken, emailOf, listEvents, insertEvent, patchEvent, deleteEvent, watchEvents, stopChannel, revoke, CRM_MARK, SCOPES };

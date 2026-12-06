@@ -7,11 +7,15 @@ const asyncHandler = require('../utils/asyncHandler');
 
 // Public: Google sends the person back here after "Allow" (checked with a signed state)
 router.get('/google/callback', asyncHandler(cal.googleCallback));
+// Public: Google's "this calendar changed" notice (checked with the channel's secret token)
+router.post('/google/notify', cal.googleNotify);
 
 router.use(authenticate);
 router.use(cal.requireCompany);
 
 router.get('/', asyncHandler(cal.getCalendar));
+// Open Calendar pages listen here and load again when something changes
+router.get('/live', cal.liveCalendar);
 router.post('/events', enforceStorageQuota, asyncHandler(cal.createEvent));
 router.put('/events/:id', enforceStorageQuota, asyncHandler(cal.updateEvent));
 router.delete('/events/:id', asyncHandler(cal.deleteEvent));

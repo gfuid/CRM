@@ -301,6 +301,7 @@ function GoogleConnect({ isOwner, onClose, onChanged }) {
             <div>
               {status.events} Google event{status.events === 1 ? '' : 's'} shown in the CRM. Last refreshed {ago(status.last_sync)}.
               {twoWay ? ` ${status.pushed || 0} CRM item${status.pushed === 1 ? ' is' : 's are'} in your Google Calendar.` : ' It refreshes by itself every 15 minutes.'}
+              {twoWay && status.instant && ' Changes you make in Google Calendar show here within seconds.'}
             </div>
             {status.last_error && <Notice type="error">Last refresh failed: {status.last_error}</Notice>}
             {twoWay && (
@@ -511,17 +512,51 @@ export default function Calendar() {
     return () => { live = false; };
   }, [range.from, range.to, person, reload]);
 
-  // Coming back to this tab (e.g. after adding an event in Google Calendar): load again, at most every 30 s
+  // Live: the server tells this page when the calendar changed (an event made in Google, a teammate's entry),
+  // and the page loads again within a second. The stream is closed while the tab is hidden.
   useEffect(() => {
-    let last = Date.now();
-    const back = () => {
-      if (document.visibilityState !== 'visible' || Date.now() - last < 30000) return;
-      last = Date.now();
-      setReload((n) => n + 1);
+    let ctl = null;
+    let retry = null;
+    let wait = 3000;
+    let pending = null;
+    const stop = () => { clearTimeout(retry); retry = null; if (ctl) { ctl.abort(); ctl = null; } };
+    const changed = () => { clearTimeout(pending); pending = setTimeout(() => setReload((n) => n + 1), 250); };
+    const open = async () => {
+      stop();
+      if (document.visibilityState !== 'visible') return;
+      const mine = new AbortController();
+      ctl = mine;
+      try {
+        const headers = { ...api.getHeaders(), Accept: 'text/event-stream' };
+        delete headers['Content-Type'];
+        const res = await fetch(`${api.baseUrl}/calendar/live`, { headers, signal: mine.signal, cache: 'no-store' });
+        if (!res.ok || !res.body) { wait = res.status >= 400 && res.status < 500 ? 60000 : Math.min(wait * 2, 30000); throw new Error('live'); }
+        wait = 3000;
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let i;
+          while ((i = buf.indexOf('\n\n')) >= 0) {
+            const msg = buf.slice(0, i);
+            buf = buf.slice(i + 2);
+            if (/^data:/m.test(msg)) changed();
+          }
+        }
+      } catch { /* closed, offline or asleep: try again below */ }
+      if (ctl === mine && !mine.signal.aborted && document.visibilityState === 'visible') {
+        ctl = null;
+        retry = setTimeout(open, wait);
+      }
     };
-    document.addEventListener('visibilitychange', back);
-    window.addEventListener('focus', back);
-    return () => { document.removeEventListener('visibilitychange', back); window.removeEventListener('focus', back); };
+    // Back on this tab: load once (changes may have happened while hidden) and listen again
+    const onVis = () => { if (document.visibilityState === 'visible') { if (!ctl && !retry) { changed(); open(); } } else stop(); };
+    open();
+    document.addEventListener('visibilitychange', onVis);
+    return () => { document.removeEventListener('visibilitychange', onVis); stop(); clearTimeout(pending); };
   }, []);
 
   // Back from Google sign-in: /?tab=calendar&gcal=connected|error&msg=…

@@ -14,6 +14,19 @@
  */
 export const RELEASES = [
   {
+    id: 'google-calendar-instant-sync',
+    date: '2026-12-06',
+    roles: ['owner', 'staff'],
+    tab: 'calendar',
+    cta: 'Open Calendar',
+    title: 'Google Calendar changes now appear within seconds',
+    summary: 'If you connected with “Sign in with Google”, an event you add, move or delete in Google Calendar now shows on the CRM calendar within a few seconds, without refreshing the page.',
+    points: [
+      'Google tells the CRM as soon as your calendar changes, and an open Calendar page updates by itself.',
+      'Entries your teammates add in the CRM also appear on your open Calendar page straight away.',
+    ],
+  },
+  {
     id: 'google-calendar-faster-sync',
     date: '2026-12-06',
     roles: ['owner', 'staff'],
