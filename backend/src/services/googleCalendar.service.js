@@ -166,17 +166,20 @@ const stopChannel = async (token, id, resourceId) => {
 };
 
 /**
- * The person's calendars (needs LIST_SCOPE): [{ id, name, primary, color }]. The main calendar has id 'primary'.
+ * The calendars the person made themselves (needs LIST_SCOPE): [{ id, name, primary, color }].
+ * Calendars they only follow (public holidays, someone else's shared calendar) are left out.
+ * The main calendar has id 'primary'.
  */
 const listCalendars = async (token) => {
   const out = [];
   let pageToken = '';
   for (let page = 0; page < 5; page += 1) {
-    const q = new URLSearchParams({ minAccessRole: 'reader', maxResults: '250' });
+    const q = new URLSearchParams({ minAccessRole: 'owner', maxResults: '250' });
     if (pageToken) q.set('pageToken', pageToken);
     const j = await api(token, 'GET', `/users/me/calendarList?${q.toString()}`);
     for (const c of j.items || []) {
       if (c.deleted || c.hidden) continue;
+      if (!c.primary && c.accessRole !== 'owner') continue;
       out.push({ id: c.primary ? 'primary' : String(c.id || '').slice(0, 300), name: String(c.summaryOverride || c.summary || c.id || 'Calendar').slice(0, 120), primary: Boolean(c.primary), color: /^#[0-9a-f]{6}$/i.test(c.backgroundColor || '') ? c.backgroundColor : '' });
     }
     pageToken = j.nextPageToken || '';

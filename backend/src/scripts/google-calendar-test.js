@@ -38,9 +38,11 @@ const google = {
   stopped: [],
   // The person's other calendars (the main one is 'primary')
   calendars: [
-    { id: 'priya.sales@gmail.com', primary: true, summary: 'priya.sales@gmail.com', backgroundColor: '#9fe1e7' },
-    { id: 'family123@group.calendar.google.com', summary: 'Family (personal)', backgroundColor: '#f691b2' },
-    { id: 'srilanka456@group.calendar.google.com', summary: 'Sri Lanka Business Travel', backgroundColor: '#7bd148' },
+    { id: 'priya.sales@gmail.com', primary: true, accessRole: 'owner', summary: 'priya.sales@gmail.com', backgroundColor: '#9fe1e7' },
+    { id: 'family123@group.calendar.google.com', accessRole: 'owner', summary: 'Family (personal)', backgroundColor: '#f691b2' },
+    { id: 'srilanka456@group.calendar.google.com', accessRole: 'owner', summary: 'Sri Lanka Business Travel', backgroundColor: '#7bd148' },
+    { id: 'en.indian#holiday@group.v.calendar.google.com', accessRole: 'reader', summary: 'Holidays in India', backgroundColor: '#16a765' },
+    { id: 'boss@gmail.com', accessRole: 'writer', summary: 'Ravi (shared with Priya)', backgroundColor: '#ff7537' },
   ],
   noWatch: new Set(['family123@group.calendar.google.com']), // like a holidays calendar: no change notices
 };
@@ -227,7 +229,7 @@ const byKey = (prefix) => crmEvents().find((e) => String(e.extendedProperties.pr
   const list21 = (await call('GET', '/calendar/feed/calendars', S1)).data.data;
   const titles = (items) => items.filter((i) => i.source === 'google').map((i) => i.title);
   const own21 = titles((await call('GET', `/calendar?from=${shift(-1)}&to=${shift(10)}`, A)).data.data.items);
-  rec('GC-21', 'Staff', 'All of the person\'s Google calendars are listed; only the main one is ticked and read at first', '3 listed, main ticked, no other-calendar events',
+  rec('GC-21', 'Staff', 'Only calendars the person made are listed (not holidays or shared ones); only the main one is ticked at first', '3 listed, main ticked, no other-calendar events',
     `${list21.calendars.map((c) => `${c.name}${c.selected ? '*' : ''}`).join(', ')} | owner sees ${own21.join(',')}`,
     list21.can_list === true && list21.calendars.length === 3 && list21.calendars[0].id === 'primary' && list21.calendars[0].selected && list21.calendars.filter((c) => c.selected).length === 1 && !own21.includes('Kandy hotel visit') && !own21.includes('Son birthday'));
   const pick = await call('PUT', '/calendar/feed/calendars', S1, { ids: ['primary', 'srilanka456@group.calendar.google.com', 'family123@group.calendar.google.com'] });
