@@ -211,6 +211,7 @@ export default function SheetEditor({ rows, setRows, fx, currencyPick: CurrencyP
             </span>
             <span className="text-[10px] font-normal text-slate-500">{r.role === 'quote' ? 'quote' : 'local'}</span>
             {rate ? <span className="text-[10px] font-normal text-amber-800 tabular-nums whitespace-nowrap">= {fmt(rate, 4)} {cur.local}</span> : null}
+            {r.role === 'quote' && cur.local && cur.quote && cur.local !== cur.quote && !fx ? <span className="text-[10px] font-semibold text-rose-700 whitespace-nowrap" data-sheet-no-rate>no rate for {cur.quote}→{cur.local}</span> : null}
           </span>
         );
       }

@@ -8,6 +8,7 @@ const OWNER_ONLY_LEAD_FIELDS = [
   'industry_type',
   'legacy_industry_type',
   'credit_rating',
+  'priority',
   'turnover',
   'sourcing_region',
   'products',
@@ -26,6 +27,13 @@ const OWNER_ONLY_LEAD_FIELDS = [
 // Staff may pick the commodity and quantity when they ADD a lead. Price, credit and the rest stay with the owner.
 const STAFF_CREATE_FIELDS = ['products', 'product', 'quantity', 'quantity_unit', 'product_notes', 'export_requirements'];
 const STAFF_REQUIREMENT_KEYS = ['product_notes', 'quantity_unit', 'custom_specs'];
+// Lead priority: Priority 1 (most important) .. Priority 4, or '' (not set). Old values (High/Medium/Low) count as not set.
+const LEAD_PRIORITIES = ['Priority 1', 'Priority 2', 'Priority 3', 'Priority 4'];
+const cleanPriority = (v) => {
+  const s = String(v || '').trim();
+  const hit = LEAD_PRIORITIES.find((p) => p.toLowerCase() === s.toLowerCase() || p.slice(-1) === s);
+  return hit || '';
+};
 
 // Company-wide lists for the lead form (one copy on the server, shared by the owner and all staff)
 const DEFAULT_COMMODITIES = [
@@ -130,7 +138,8 @@ const getLeads = async (req, res) => {
     list = list.filter((l) => (l.stage || '').toLowerCase() === stage.toLowerCase());
   }
   if (priority) {
-    list = list.filter((l) => (l.priority || '').toLowerCase() === priority.toLowerCase());
+    const want = String(priority).toLowerCase() === 'none' ? '' : cleanPriority(priority);
+    list = list.filter((l) => cleanPriority(l.priority) === want);
   }
   if (country) {
     list = list.filter((l) => (l.country || '').toLowerCase().includes(country.toLowerCase()));
@@ -388,7 +397,7 @@ const createLead = async (req, res) => {
     price: fullEdit ? (Number(price || price_usd) || 0) : 0,
     value: fullEdit ? ((Number(value) || (Number(quantity || 0) * Number(price || price_usd || 0))) || 0) : 0,
     stage: stage || 'Lead Generation',
-    priority: priority || 'Medium',
+    priority: fullEdit ? cleanPriority(priority) : '',
     export_requirements: fullEdit ? (export_requirements || {}) : staffRequirements,
     assigned_to: isOwner ? (assigned_to || req.user.id) : req.user.id,
     created_by_id: req.user.id,
@@ -524,6 +533,7 @@ const updateLead = async (req, res) => {
   if (isOwner && safeUpdates.assigned_to && !ctx.isSuperAdmin && !ctx.allowedUserIds.has(safeUpdates.assigned_to)) {
     return ApiResponse.error(res, 'Assigned staff member does not belong to your organization', 400);
   }
+  if (safeUpdates.priority !== undefined) safeUpdates.priority = cleanPriority(safeUpdates.priority);
   if (safeUpdates.value !== undefined) safeUpdates.value = Number(safeUpdates.value) || 0;
   if (safeUpdates.price !== undefined) safeUpdates.price = Number(safeUpdates.price) || 0;
   if (safeUpdates.quantity !== undefined) safeUpdates.quantity = Number(safeUpdates.quantity) || 0;

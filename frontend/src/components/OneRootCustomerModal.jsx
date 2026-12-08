@@ -27,7 +27,7 @@ import {
   Lock
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { PIPELINE_STAGES, LEAD_SOURCES, withCurrent, useLeadOptions, runOnEnter, toTimeInputValue } from '../data/leadOptions';
+import { PIPELINE_STAGES, LEAD_SOURCES, withCurrent, useLeadOptions, runOnEnter, toTimeInputValue, LEAD_PRIORITIES, leadPriority } from '../data/leadOptions';
 
 // Older leads may still carry these turmeric-only values. They are kept, just no longer asked for every product.
 const LEGACY_SPEC_LABELS = {
@@ -84,6 +84,7 @@ function OneRootCustomerModalContent({ isOpen, onClose, lead, onSave, onDelete, 
 
   // Profile
   const [creditRating, setCreditRating] = useState(lead.credit_rating || '');
+  const [priority, setPriority] = useState(leadPriority(lead));
   const [turnover, setTurnover] = useState(lead.turnover || '');
   const [sourcingRegion, setSourcingRegion] = useState(lead.sourcing_region || '');
   const [legacyIndustry, setLegacyIndustry] = useState(
@@ -390,6 +391,7 @@ function OneRootCustomerModalContent({ isOpen, onClose, lead, onSave, onDelete, 
       city: city.trim(),
       pincode: pincode.trim(),
       credit_rating: creditRating,
+      priority,
       turnover,
       sourcing_region: sourcingRegion,
       legacy_industry_type: legacyIndustry,
@@ -434,7 +436,7 @@ function OneRootCustomerModalContent({ isOpen, onClose, lead, onSave, onDelete, 
       linkedin: lead.linkedin || '', whatsapp: lead.whatsapp || lead.phone || '', website: lead.website || '',
       country: lead.country || '', source: lead.source || '', address: lead.address || '',
       state: lead.state || '', city: lead.city || '', pincode: lead.pincode || '',
-      credit_rating: lead.credit_rating || '', turnover: lead.turnover || '', sourcing_region: lead.sourcing_region || '',
+      credit_rating: lead.credit_rating || '', priority: leadPriority(lead), turnover: lead.turnover || '', sourcing_region: lead.sourcing_region || '',
       legacy_industry_type: lead.legacy_industry_type || lead.industry_type || '',
       products: Array.isArray(lead.products) && lead.products.length ? lead.products : (lead.product ? [lead.product] : []),
       quantity: Number(lead.quantity) || 0, quantity_unit: lead.quantity_unit || (Number(lead.quantity) >= 1000 ? 'kg' : 'MT'),
@@ -444,7 +446,7 @@ function OneRootCustomerModalContent({ isOpen, onClose, lead, onSave, onDelete, 
     const after = {
       type, name: companyName, contact_person: contactName, phone, email, designation, linkedin, whatsapp, website,
       country, source: leadSource, address, state: stateName.trim(), city: city.trim(), pincode: pincode.trim(),
-      credit_rating: creditRating, turnover, sourcing_region: sourcingRegion,
+      credit_rating: creditRating, priority, turnover, sourcing_region: sourcingRegion,
       legacy_industry_type: legacyIndustry, products: selectedProducts, quantity: Number(quantity) || 0,
       quantity_unit: quantityUnit || 'MT', price: Number(price) || 0, assigned_to: assignedTo, stage: status,
       follow_up_date: followUpDate, follow_up_time: followUpTime || '10:00',
@@ -816,6 +818,21 @@ function OneRootCustomerModalContent({ isOpen, onClose, lead, onSave, onDelete, 
                   <option value="AA">AA</option>
                   <option value="A">A</option>
                   <option value="BBB">BBB</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="text-[11px] font-bold text-slate-600 block mb-1">
+                  Priority
+                </label>
+                <select
+                  value={priority}
+                  onChange={(e) => setPriority(e.target.value)}
+                  className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-xs"
+                  data-lead-priority-select
+                >
+                  <option value="">Select priority</option>
+                  {LEAD_PRIORITIES.map((p) => <option key={p} value={p}>{p}{p === 'Priority 1' ? ' (most important)' : ''}</option>)}
                 </select>
               </div>
 

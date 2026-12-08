@@ -1,24 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Calculator, Plus, Pencil, Trash2, Save, X, ArrowUp, ArrowDown, Copy, Eye, EyeOff, Search, Info } from 'lucide-react';
-import { evaluateCalculator, checkCalculator, makeKey, currencyOf, unitText, upgradeToCurrency, EXAMPLE_ROWS, FUNCTION_NAMES, WEIGHT_UNITS, MEASURES, chosenUnit, unitInputKey } from '../data/formula';
+import { evaluateCalculator, checkCalculator, makeKey, currencyOf, unitText, upgradeToCurrency, EXAMPLE_ROWS, FUNCTION_NAMES, WEIGHT_UNITS, MEASURES, chosenUnit, unitInputKey, ACTIVE_CURRENCIES, currencyName } from '../data/formula';
 import SheetEditor from '../components/SheetEditor';
 
 const KIND_LABELS = { number: 'Input box (number)', select: 'Dropdown (choices)', formula: 'Formula (result)', heading: 'Heading (title only)', currency: 'Currency (pick only)', rate: 'Exchange rate (live, shown here)' };
 
-// Every currency (the usual export ones first)
-const COMMON_CURRENCIES = ['INR', 'USD', 'EUR', 'AED', 'GBP', 'SAR', 'VND', 'LKR', 'BDT', 'NGN', 'KES', 'CNY', 'IDR', 'THB', 'MYR'];
-const ALL_CURRENCIES = (() => {
-  try { const l = Intl.supportedValuesOf('currency'); if (l && l.length) return l.filter((c) => !COMMON_CURRENCIES.includes(c)); } catch { /* older browser */ }
-  return [];
-})();
-const currencyName = (() => { try { const d = new Intl.DisplayNames(['en'], { type: 'currency' }); return (c) => { const n = d.of(c); return n && n !== c ? `${c} – ${n}` : c; }; } catch { return (c) => c; } })();
+/** Today's currencies, A-Z. A currency saved earlier that is no longer in use stays visible, marked, so it can be changed. */
 function CurrencyPick({ value, onChange, label, className }) {
-  const known = COMMON_CURRENCIES.includes(value) || ALL_CURRENCIES.includes(value);
+  const known = ACTIVE_CURRENCIES.includes(value);
   return (
     <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} title={currencyName(value)} className={className}>
-      {!known && value && <option value={value}>{value}</option>}
-      <optgroup label="Common">{COMMON_CURRENCIES.map((c) => <option key={c} value={c}>{currencyName(c)}</option>)}</optgroup>
-      {ALL_CURRENCIES.length > 0 && <optgroup label="All currencies">{ALL_CURRENCIES.map((c) => <option key={c} value={c}>{currencyName(c)}</option>)}</optgroup>}
+      {!known && value && <option value={value}>{value} (old, no live rate: choose again)</option>}
+      {ACTIVE_CURRENCIES.map((c) => <option key={c} value={c}>{currencyName(c)}</option>)}
     </select>
   );
 }

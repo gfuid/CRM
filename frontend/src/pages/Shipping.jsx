@@ -5,7 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import Modal from '../components/Modal';
 import { useLeadOptions } from '../data/leadOptions';
 import { evaluateCalculator, currencyOf, unitText, WEIGHT_UNITS, MEASURES, chosenUnit, unitInputKey } from '../data/formula';
-import { CONTAINER_TYPES, PRICE_TERMS, QUOTE_UNITS, CURRENCIES, OTHER_CURRENCIES, currencyLabel, newSheet, calcSheet, copySheet, upgradeSheet, money } from '../data/shippingCalc';
+import { CONTAINER_TYPES, PRICE_TERMS, QUOTE_UNITS, ALL_CURRENCIES, currencyLabel, newSheet, calcSheet, copySheet, upgradeSheet, money } from '../data/shippingCalc';
 
 const inputCls = 'w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 focus:outline-none';
 const labelCls = 'block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1';
@@ -66,16 +66,15 @@ function SheetInput({ value, onChange, unit, label }) {
   );
 }
 
-/** Any country's currency: the usual export currencies first, then all the others A–Z. */
+/** Today's currencies, A–Z (no gold/silver or old currencies). */
 function CurrencySelect({ value, onChange, label, className, short = false }) {
-  const known = CURRENCIES.includes(value) || OTHER_CURRENCIES.includes(value);
+  const known = ALL_CURRENCIES.includes(value);
   // `short`: only the code (USD, INR) so it fits a small box; the full name shows on hover
   const text = (c) => (short ? c : currencyLabel(c));
   return (
     <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} title={currencyLabel(value)} className={className}>
-      {!known && value && <option value={value}>{value}</option>}
-      <optgroup label="Common">{CURRENCIES.map((c) => <option key={c} value={c}>{text(c)}</option>)}</optgroup>
-      <optgroup label="All currencies">{OTHER_CURRENCIES.map((c) => <option key={c} value={c}>{text(c)}</option>)}</optgroup>
+      {!known && value && <option value={value}>{value} (old: choose again)</option>}
+      {ALL_CURRENCIES.map((c) => <option key={c} value={c}>{text(c)}</option>)}
     </select>
   );
 }

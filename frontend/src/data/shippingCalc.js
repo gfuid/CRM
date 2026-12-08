@@ -15,21 +15,16 @@
  * The server keeps the same formula in backend/src/utils/shippingQuote.js (for staff who cannot see costs).
  */
 
+import { ACTIVE_CURRENCIES } from './formula';
+
 export const CONTAINER_TYPES = ['20 ft', '40 ft', '40 ft HC', '20 ft Reefer', '40 ft Reefer', 'Break bulk'];
 export const PRICE_TERMS = ['FOB', 'CFR', 'CIF'];
 export const QUOTE_UNITS = [{ id: 'ton', label: 'per ton' }, { id: 'kg', label: 'per kg' }];
 export const CURRENCIES = ['INR', 'USD', 'EUR', 'AED', 'VND', 'LKR', 'BDT', 'NGN', 'KES', 'GBP', 'CNY', 'IDR', 'THB', 'MYR'];
 
-// Every country's currency (from the browser), with the common export currencies first
-const FALLBACK_CURRENCIES = ['AUD', 'BRL', 'CAD', 'CHF', 'DKK', 'EGP', 'ETB', 'GHS', 'HKD', 'IQD', 'IRR', 'JPY', 'JOD', 'KRW', 'KWD', 'KZT', 'LBP', 'MAD', 'MMK', 'MXN', 'NOK', 'NPR', 'NZD', 'OMR', 'PHP', 'PKR', 'PLN', 'QAR', 'RUB', 'SAR', 'SEK', 'SGD', 'TRY', 'TWD', 'TZS', 'UAH', 'UGX', 'UZS', 'XAF', 'XOF', 'ZAR', 'ZMW'];
-const allCodes = (() => {
-  try {
-    const list = typeof Intl !== 'undefined' && typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('currency') : [];
-    if (list && list.length) return list;
-  } catch { /* older browser */ }
-  return FALLBACK_CURRENCIES;
-})();
-export const OTHER_CURRENCIES = allCodes.filter((c) => !CURRENCIES.includes(c)).sort();
+// Today's currencies A-Z (no gold/silver or old currencies; same list as the custom calculators)
+export const ALL_CURRENCIES = ACTIVE_CURRENCIES;
+export const OTHER_CURRENCIES = ACTIVE_CURRENCIES.filter((c) => !CURRENCIES.includes(c));
 const displayNames = (() => { try { return new Intl.DisplayNames(['en'], { type: 'currency' }); } catch { return null; } })();
 /** "INR" -> "INR – Indian Rupee" */
 export const currencyLabel = (code) => {

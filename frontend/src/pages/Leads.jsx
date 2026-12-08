@@ -11,6 +11,7 @@ import BulkImportModal from '../components/BulkImportModal';
 import CountryFlag from '../components/CountryFlag';
 import { parsePhoneNumber } from '../data/countryCodes';
 import { SEED_LEADS } from '../data/seedLeads';
+import { LEAD_PRIORITIES, leadPriority, PRIORITY_BADGE } from '../data/leadOptions';
 import { DEFAULT_COMMODITIES, PIPELINE_STAGES, LEAD_SOURCES, withCurrent, useLeadOptions, runOnEnter, toTimeInputValue, formatLocation, chatLinks, linkFromPhone, isPhoneLink, followNumber } from '../data/leadOptions';
 import {
   Plus,
@@ -626,6 +627,7 @@ export default function Leads() {
   const [filterProduct, setFilterProduct] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
   const [filterTag, setFilterTag] = useState('');
+  const [filterPriority, setFilterPriority] = useState(''); // '' all, 'none' = not set, or 'Priority 1'..
 
   // Dynamic Commodity options state (user can add & remove products)
   // The company list is saved on the server, so the owner and all staff see the same products everywhere.
@@ -705,6 +707,7 @@ export default function Leads() {
     pincode: '',
     credit_rating: 'AA',
     turnover: '',
+    priority: '',
     stage: 'Lead Generation', // a new lead starts at the first stage
     // Product
     products: [], // Empty array by default
@@ -1323,6 +1326,7 @@ export default function Leads() {
       pincode: lead.pincode || '',
       credit_rating: lead.credit_rating || 'AA',
       turnover: lead.turnover || '',
+      priority: leadPriority(lead),
       stage: lead.stage || lead.status || lead.lead_stage || 'Requirement Understood',
       products: leadProducts,
       quantity: lead.quantity || 0,
@@ -1450,6 +1454,7 @@ export default function Leads() {
           form.notes || null,
         ].filter(Boolean).join('\n') || form.notes || '',
         ...(fullEdit ? {
+          priority: form.priority || '',
           type: form.type,
           industry_type: form.industry_type,
           credit_rating: form.credit_rating,
@@ -1778,7 +1783,7 @@ export default function Leads() {
       escapeCSV(l.quantity_unit || (Number(l.quantity) >= 1000 ? 'kg' : 'MT')),
       escapeCSV(l.price || l.value || 0),
       escapeCSV(l.stage || 'Requirement Understood'),
-      escapeCSV(l.priority || 'High'),
+      escapeCSV(leadPriority(l)),
       escapeCSV(l.source || ''),
       escapeCSV(l.credit_rating || ''),
       escapeCSV(l.turnover || ''),
@@ -1871,6 +1876,11 @@ export default function Leads() {
 
       // Status
       if (filterStatus && (lead.stage || lead.status) !== filterStatus) {
+        return false;
+      }
+
+      // Priority
+      if (filterPriority && leadPriority(lead) !== (filterPriority === 'none' ? '' : filterPriority)) {
         return false;
       }
 
@@ -2211,6 +2221,20 @@ export default function Leads() {
           </select>
 
           <select
+            id="leads-filter-priority"
+            value={filterPriority}
+            onChange={(e) => setFilterPriority(e.target.value)}
+            aria-label="Filter by priority"
+            className={`w-full px-3 py-2 text-xs font-medium border rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 ${filterPriority ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-slate-50/70 border-slate-200 text-slate-700'}`}
+          >
+            <option value="">All Priorities</option>
+            {LEAD_PRIORITIES.map((p) => (
+              <option key={p} value={p}>{p}</option>
+            ))}
+            <option value="none">No priority set</option>
+          </select>
+
+          <select
             id="leads-filter-tag"
             value={filterTag}
             onChange={(e) => setFilterTag(e.target.value)}
@@ -2301,6 +2325,7 @@ export default function Leads() {
                       <td className="py-3.5 px-4">
                         <div className="font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 group-hover:text-emerald-700 dark:group-hover:text-emerald-400 transition-colors">
                           <span>{lead.company_name || lead.name}</span>
+                          {leadPriority(lead) && <span className={`shrink-0 px-1.5 py-px rounded-md border text-[9px] font-bold ${PRIORITY_BADGE[leadPriority(lead)]}`} title={leadPriority(lead)} data-lead-priority>P{leadPriority(lead).slice(-1)}</span>}
                         </div>
                         <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
                           <Globe size={11} className="text-slate-400" />
@@ -2523,8 +2548,9 @@ export default function Leads() {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="font-extrabold text-sm text-slate-900 dark:text-slate-100">
+                      <div className="font-extrabold text-sm text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
                         {lead.company_name || lead.name}
+                        {leadPriority(lead) && <span className={`shrink-0 px-1.5 py-px rounded-md border text-[9px] font-bold ${PRIORITY_BADGE[leadPriority(lead)]}`} title={leadPriority(lead)}>P{leadPriority(lead).slice(-1)}</span>}
                       </div>
                       <div className="text-xs text-slate-500 flex items-center gap-1 mt-0.5">
                         <span>{lead.country}</span>
@@ -2933,6 +2959,24 @@ export default function Leads() {
                     placeholder={(form.tags || []).length ? 'Add another…' : 'e.g. turmeric-buyer, dubai, hot — press Enter'}
                     className="flex-1 min-w-[140px] text-xs bg-transparent outline-none py-0.5"
                   />
+                </div>
+              </div>
+
+              {/* Priority (like the credit rating: the owner, or staff allowed to edit the full lead) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Priority</label>
+                  <div {...lockIf(null, 'Priority', true)}>
+                    <select
+                      value={form.priority || ''}
+                      onChange={(e) => setForm({ ...form, priority: e.target.value })}
+                      className="w-full px-3.5 py-2 text-xs bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 focus:outline-none"
+                      data-lead-form-priority
+                    >
+                      <option value="">Not set</option>
+                      {LEAD_PRIORITIES.map((p) => <option key={p} value={p}>{p}{p === 'Priority 1' ? ' (most important)' : ''}</option>)}
+                    </select>
+                  </div>
                 </div>
               </div>
 
@@ -4102,6 +4146,8 @@ export default function Leads() {
                     </div>
                   )}
                   <div className="flex flex-wrap gap-2 pt-1 text-[10px] text-slate-500">
+                    <span>Priority: <strong className="text-slate-700 dark:text-slate-300">{leadPriority(activeDetailLead) || '—'}</strong></span>
+                    <span>•</span>
                     <span>Credit: <strong className="text-slate-700 dark:text-slate-300">{activeDetailLead.credit_rating || '—'}</strong></span>
                     <span>•</span>
                     <span>Turnover: <strong className="text-slate-700 dark:text-slate-300">{activeDetailLead.turnover || '—'}</strong></span>

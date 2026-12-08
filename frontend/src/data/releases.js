@@ -15,6 +15,19 @@
  */
 export const RELEASES = [
   {
+    id: 'lead-priority-and-currency-list',
+    date: '2026-12-08',
+    roles: ['owner', 'staff'],
+    tab: 'leads',
+    title: 'Lead priority, and a cleaner currency list',
+    summary: 'Give a lead Priority 1 to 4 and filter your leads by priority. Currency lists now show only today’s currencies, A to Z.',
+    points: [
+      'Open a lead and choose its Priority next to the credit rating. Priority 1 is the most important; it shows as P1 next to the company name.',
+      'In Leads, use “All Priorities” to see only Priority 1 leads, or the ones with no priority yet.',
+      'Price calculator: gold, silver and old currencies are gone from the list, so every currency has a live rate.',
+    ],
+  },
+  {
     id: 'choose-google-calendars-and-weight-units',
     date: '2026-12-06',
     roles: ['owner', 'staff'],

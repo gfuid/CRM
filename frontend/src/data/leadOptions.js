@@ -21,6 +21,16 @@ export const DEFAULT_COMMODITIES = [
   'Jowar',
 ];
 
+/** Lead priority: Priority 1 is the most important. Old values (High/Medium/Low) count as not set. */
+export const LEAD_PRIORITIES = ['Priority 1', 'Priority 2', 'Priority 3', 'Priority 4'];
+export const leadPriority = (lead) => (LEAD_PRIORITIES.includes(lead && lead.priority) ? lead.priority : '');
+export const PRIORITY_BADGE = {
+  'Priority 1': 'bg-rose-100 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30',
+  'Priority 2': 'bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30',
+  'Priority 3': 'bg-sky-100 text-sky-700 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30',
+  'Priority 4': 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+};
+
 export const PIPELINE_STAGES = [
   'Lead Generation',
   'Contact Established',
