@@ -25,6 +25,7 @@ export const RELEASES = [
       'Open a lead and choose its Priority next to the credit rating. Priority 1 is the most important; it shows as P1 next to the company name.',
       'In Leads, use “All Priorities” to see only Priority 1 leads, or the ones with no priority yet.',
       'Price calculator: gold, silver and old currencies are gone from the list, so every currency has a live rate.',
+      'The live exchange rate now updates every minute while the calculator is open.',
     ],
   },
   {

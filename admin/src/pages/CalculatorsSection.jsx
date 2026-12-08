@@ -24,11 +24,19 @@ function useFx(apiBase, getHeaders, cur) {
     if (cur.local === cur.quote) { setFx({ rate: 1, status: '', updated_at: '' }); return undefined; }
     let gone = false;
     setFx((f) => ({ ...f, status: 'loading' }));
-    fetch(`${String(apiBase).replace(/\/admin\/?$/, '')}/shipping/fx?from=${cur.quote}&to=${cur.local}`, { headers: getHeaders() })
+    const load = (again) => fetch(`${String(apiBase).replace(/\/admin\/?$/, '')}/shipping/fx?from=${cur.quote}&to=${cur.local}`, { headers: getHeaders() })
       .then((r) => r.json())
-      .then((r) => { if (!gone) setFx(r.success && r.data?.rate ? { rate: Number(r.data.rate), status: '', updated_at: r.data.updated_at, live: Boolean(r.data.live) } : { rate: 0, status: 'error', updated_at: '' }); })
-      .catch(() => { if (!gone) setFx({ rate: 0, status: 'error', updated_at: '' }); });
-    return () => { gone = true; };
+      .then((r) => {
+        if (gone) return;
+        const ok = r.success && r.data?.rate;
+        if (again && !ok) return; // a failed refresh keeps the last rate
+        setFx(ok ? { rate: Number(r.data.rate), status: '', updated_at: r.data.updated_at, live: Boolean(r.data.live) } : { rate: 0, status: 'error', updated_at: '' });
+      })
+      .catch(() => { if (!gone && !again) setFx({ rate: 0, status: 'error', updated_at: '' }); });
+    load(false);
+    // Today's rate again every minute while the page is open and visible
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') load(true); }, 60000);
+    return () => { gone = true; clearInterval(timer); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cur.local, cur.quote]);
   return fx;

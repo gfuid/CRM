@@ -1,7 +1,7 @@
 /**
  * Exchange rates for the price calculator (like Google's currency converter), for every currency pair.
  *
- * getLiveRate(from, to): the live mid-market rate, kept 5 minutes per pair. It asks, in order,
+ * getLiveRate(from, to): the live mid-market rate, kept 1 minute per pair (like Google's converter). It asks, in order,
  *   Wise (wise.com/rates/live, the rate Google also shows), Yahoo Finance, Coinbase; the first good answer wins.
  *   If none can be reached it falls back to getRates (marked "daily").
  * getRates(base): ExchangeRate-API open access (https://www.exchangerate-api.com, free, no key, updated once a day),
@@ -49,7 +49,7 @@ const getRates = async (base = 'USD', { fetcher = fetchJson, now = Date.now() } 
   }
 };
 
-const LIVE_MS = 5 * 60 * 1000;
+const LIVE_MS = 60 * 1000;
 const liveCache = new Map(); // "USDINR" -> { at, data }
 
 /** Live sources, tried in order. parse(json, from, to) -> { rate, time (ms) } or null. */

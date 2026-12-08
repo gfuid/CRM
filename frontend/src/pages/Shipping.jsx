@@ -561,10 +561,18 @@ function CustomCalculator({ calc }) {
     if (cur.local === cur.quote) { setFx({ rate: 1, typed: '', status: '', updated_at: '', source: 'same currency' }); return undefined; }
     let gone = false;
     setFx((f) => ({ ...f, typed: '', status: 'loading' }));
-    api.getFxRate(cur.quote, cur.local)
-      .then((r) => { if (!gone) setFx({ rate: Number(r?.data?.rate) || 0, typed: '', status: Number(r?.data?.rate) ? '' : 'error', updated_at: r?.data?.updated_at || '', source: r?.data?.source || '' }); })
-      .catch(() => { if (!gone) setFx({ rate: 0, typed: '', status: 'error', updated_at: '', source: '' }); });
-    return () => { gone = true; };
+    const load = (again) => api.getFxRate(cur.quote, cur.local)
+      .then((r) => {
+        if (gone) return;
+        const v = Number(r?.data?.rate) || 0;
+        if (again && !v) return; // a failed refresh keeps the last rate
+        setFx((f) => ({ rate: v, typed: again ? f.typed : '', status: v ? '' : 'error', updated_at: r?.data?.updated_at || '', source: r?.data?.source || '' }));
+      })
+      .catch(() => { if (!gone && !again) setFx({ rate: 0, typed: '', status: 'error', updated_at: '', source: '' }); });
+    load(false);
+    // Today's rate again every minute while the page is open and visible (a rate the person typed stays)
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') load(true); }, 60000);
+    return () => { gone = true; clearInterval(timer); };
   }, [cur.local, cur.quote]);
   const rate = fx.typed !== '' && Number(fx.typed) > 0 ? Number(fx.typed) : fx.rate;
   const { values, errors } = useMemo(() => evaluateCalculator(calc.rows, inputs, { fx: rate }), [calc.rows, inputs, rate]);
