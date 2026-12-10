@@ -631,7 +631,7 @@ export default function Leads() {
 
   // Dynamic Commodity options state (user can add & remove products)
   // The company list is saved on the server, so the owner and all staff see the same products everywhere.
-  const { commodities: companyCommodities, saveOptions: saveLeadOptions } = useLeadOptions(isOwner);
+  const { commodities: companyCommodities, industries: companyIndustries, saveOptions: saveLeadOptions } = useLeadOptions(isOwner);
   // Products already on the lead being edited that are no longer in the company list
   const [extraCommodities, setExtraCommodities] = useState([]);
   const allCommodityOptions = useMemo(
@@ -645,6 +645,28 @@ export default function Leads() {
   const [allIndustryOptions, setAllIndustryOptions] = useState(INDUSTRY_TYPES);
   const [showCustomIndustryInput, setShowCustomIndustryInput] = useState(false);
   const [customIndustryText, setCustomIndustryText] = useState('');
+  const [manageIndustries, setManageIndustries] = useState(false);
+  // The company's saved list (shared by everyone); the industry of the lead being edited stays selectable
+  useEffect(() => {
+    if (Array.isArray(companyIndustries) && companyIndustries.length) {
+      setAllIndustryOptions((prev) => Array.from(new Set([...companyIndustries, ...(form.industry_type && !companyIndustries.includes(form.industry_type) && prev.includes(form.industry_type) ? [form.industry_type] : [])])));
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyIndustries]);
+  const savedIndustries = Array.isArray(companyIndustries) && companyIndustries.length ? companyIndustries : INDUSTRY_TYPES;
+  /** Owner only: remove an industry type from the company list (leads that use it keep their value). */
+  const removeIndustry = async (name) => {
+    if (!isOwner) { ownerOnly({ message: 'Only the owner can delete an industry type.', canDo: 'choose one from the list.' }); return; }
+    const next = savedIndustries.filter((x) => x !== name);
+    if (!next.length) { showNotification('Keep at least one industry type in the list.', 'error'); return; }
+    try {
+      await saveLeadOptions({ industries: next });
+      setAllIndustryOptions((prev) => prev.filter((x) => x !== name || x === form.industry_type));
+      showNotification(`Industry "${name}" removed from the list.`, 'success');
+    } catch (err) {
+      showNotification(err?.message || 'Could not remove the industry type.', 'error');
+    }
+  };
 
   // Dynamic Payment Terms options state (user can add custom payment terms)
   const [allPaymentTerms, setAllPaymentTerms] = useState(() => {
@@ -1156,10 +1178,14 @@ export default function Leads() {
     if (!allIndustryOptions.includes(trimmed)) {
       setAllIndustryOptions((prev) => [...prev, trimmed]);
     }
+    // Save it in the company list so it is there next time, for the whole team
+    if (!savedIndustries.includes(trimmed)) {
+      saveLeadOptions({ industries: [...savedIndustries, trimmed] }).catch((err) => showNotification(err?.message || 'The industry type was not saved in the list.', 'error'));
+    }
     setForm((prev) => ({ ...prev, industry_type: trimmed }));
     setCustomIndustryText('');
     setShowCustomIndustryInput(false);
-    showNotification(`Industry "${trimmed}" selected!`, 'success');
+    showNotification(`Industry "${trimmed}" added and selected!`, 'success');
   };
 
   // Social link helpers
@@ -2813,13 +2839,23 @@ export default function Leads() {
                     <span>Industry Type <span className="text-rose-500">*</span></span>
                   </label>
                   {isOwner ? (
-                    <button
-                      type="button"
-                      onClick={() => setShowCustomIndustryInput(!showCustomIndustryInput)}
-                      className="text-xs font-bold text-emerald-600 hover:text-emerald-700 flex items-center gap-1 cursor-pointer transition-colors"
-                    >
-                      <Plus size={13} /> {showCustomIndustryInput ? 'Select from standard list' : '+ Add Custom Industry'}
-                    </button>
+                    <span className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => { setManageIndustries((v) => !v); setShowCustomIndustryInput(false); }}
+                        className="text-xs font-bold text-slate-500 hover:text-rose-600 flex items-center gap-1 cursor-pointer transition-colors"
+                        data-industry-manage
+                      >
+                        <Trash2 size={12} /> {manageIndustries ? 'Done' : 'Delete types'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setShowCustomIndustryInput(!showCustomIndustryInput); setManageIndustries(false); }}
+                        className="text-xs font-bold text-emerald-600 hover:text-emerald-700 flex items-center gap-1 cursor-pointer transition-colors"
+                      >
+                        <Plus size={13} /> {showCustomIndustryInput ? 'Select from standard list' : '+ Add Custom Industry'}
+                      </button>
+                    </span>
                   ) : (
                     <span role="button" tabIndex={0} onClick={() => ownerOnly({ message: 'Only the owner can add a new industry type.', canDo: 'choose one from the list.' })} className="text-[10px] text-slate-400 font-semibold flex items-center gap-1 cursor-pointer hover:text-amber-600" title="Only Company Owners/Admins can add industry types">
                       <Lock size={11} className="text-slate-400" />
@@ -2828,6 +2864,21 @@ export default function Leads() {
                   )}
                 </div>
 
+                {isOwner && manageIndustries && (
+                  <div className="rounded-lg border border-rose-200 dark:border-rose-500/30 bg-white dark:bg-slate-900 p-2.5" data-industry-list>
+                    <div className="text-[11px] text-slate-500 mb-1.5">Remove a type from the list for your whole team. Leads that already use it keep it.</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {savedIndustries.map((ind) => (
+                        <span key={ind} className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                          {ind}
+                          <button type="button" onClick={() => removeIndustry(ind)} disabled={savedIndustries.length <= 1} aria-label={`Delete ${ind}`} title={`Delete ${ind}`} className="w-5 h-5 rounded-full flex items-center justify-center text-slate-400 hover:text-white hover:bg-rose-500 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
+                            <X size={11} />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 {!showCustomIndustryInput ? (
                   <select
                     value={form.industry_type || 'Food & Spice Processing'}

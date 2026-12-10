@@ -15,6 +15,18 @@
  */
 export const RELEASES = [
   {
+    id: 'lead-industry-types-list',
+    date: '2026-12-10',
+    roles: ['owner'],
+    tab: 'leads',
+    title: 'Delete industry types from the lead form',
+    summary: 'In a lead, next to Industry Type, use “Delete types” to remove a type from the list. New types you add are now saved for your whole team.',
+    points: [
+      'Leads that already use a deleted type keep it.',
+      'Only the owner can add or delete industry types; staff choose from the list.',
+    ],
+  },
+  {
     id: 'lead-priority-and-currency-list',
     date: '2026-12-08',
     roles: ['owner', 'staff'],

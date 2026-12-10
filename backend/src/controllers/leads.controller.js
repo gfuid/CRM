@@ -39,6 +39,11 @@ const cleanPriority = (v) => {
 const DEFAULT_COMMODITIES = [
   'Turmeric', 'Tender Coconut', 'Red Chilli', 'Ginger', 'Maize', 'Rice DDGS', 'Corn DDGS', 'DORB', 'RSM', 'Soya seed', 'Jowar',
 ];
+// Industry types for the lead form (company-wide; the owner adds and removes them)
+const DEFAULT_INDUSTRIES = [
+  'Food & Spice Processing', 'Animal Feed & Poultry', 'Distilleries & Biofuel',
+  'Fresh Produce & Beverages', 'Pharmaceuticals & Nutraceuticals', 'Wholesale Commodity Trade',
+];
 const leadOptionsOwnerId = (user) =>
   (isOwnerUser(user) || isSuperAdmin(user)) ? user.id : (user.created_by || user.company_id || user.id);
 const leadOptionsId = (user) => `lead_options:${leadOptionsOwnerId(user)}`;
@@ -660,13 +665,14 @@ const getLeadOptions = async (req, res) => {
   return ApiResponse.success(res, {
     commodities: saved && Array.isArray(saved.commodities) && saved.commodities.length ? saved.commodities : DEFAULT_COMMODITIES,
     spec_fields: saved && Array.isArray(saved.spec_fields) ? saved.spec_fields : [],
+    industries: saved && Array.isArray(saved.industries) && saved.industries.length ? saved.industries : DEFAULT_INDUSTRIES,
     saved: Boolean(saved),
   }, 'Lead options retrieved successfully');
 };
 
 const saveLeadOptions = async (req, res) => {
   if (!canManageAll(req.user)) {
-    return ApiResponse.error(res, 'Access denied: Only the company owner can change the product and specification lists.', 403);
+    return ApiResponse.error(res, 'Access denied: Only the company owner can change the product, industry and specification lists.', 403);
   }
   const id = leadOptionsId(req.user);
   const list = dataStore.appSettings || (dataStore.appSettings = []);
@@ -677,6 +683,7 @@ const saveLeadOptions = async (req, res) => {
     owner_id: leadOptionsOwnerId(req.user),
     commodities: current && Array.isArray(current.commodities) ? current.commodities : DEFAULT_COMMODITIES,
     spec_fields: current && Array.isArray(current.spec_fields) ? current.spec_fields : [],
+    industries: current && Array.isArray(current.industries) && current.industries.length ? current.industries : DEFAULT_INDUSTRIES,
     updated_at: new Date().toISOString(),
     updated_by: req.user.id,
   };
@@ -688,6 +695,11 @@ const saveLeadOptions = async (req, res) => {
     next.commodities = commodities;
   }
   if (req.body.spec_fields !== undefined) next.spec_fields = cleanOptionList(req.body.spec_fields, 40);
+  if (req.body.industries !== undefined) {
+    const industries = cleanOptionList(req.body.industries);
+    if (!industries.length) return ApiResponse.error(res, 'At least one industry type must remain in the list', 400);
+    next.industries = industries;
+  }
 
   if (current) list[list.indexOf(current)] = next;
   else list.push(next);
@@ -696,6 +708,7 @@ const saveLeadOptions = async (req, res) => {
   return ApiResponse.success(res, {
     commodities: next.commodities,
     spec_fields: next.spec_fields,
+    industries: next.industries,
     saved: true,
   }, 'Lead options saved successfully');
 };

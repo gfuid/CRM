@@ -130,6 +130,7 @@ const LEGACY_KEY = 'crm_user_commodities';
 export function useLeadOptions(isOwner) {
   const [commodities, setCommodities] = useState(DEFAULT_COMMODITIES);
   const [specFields, setSpecFields] = useState([]);
+  const [industries, setIndustries] = useState(null); // null until loaded (the form keeps its default list)
 
   useEffect(() => {
     let alive = true;
@@ -140,6 +141,7 @@ export function useLeadOptions(isOwner) {
         if (!alive) return;
         let list = Array.isArray(data.commodities) && data.commodities.length ? data.commodities : DEFAULT_COMMODITIES;
         setSpecFields(Array.isArray(data.spec_fields) ? data.spec_fields : []);
+        if (Array.isArray(data.industries) && data.industries.length) setIndustries(data.industries);
 
         // Older versions kept the owner's product list only in this browser. Move it to the server once.
         let legacy = null;
@@ -166,8 +168,9 @@ export function useLeadOptions(isOwner) {
     const data = res?.data || {};
     if (Array.isArray(data.commodities)) setCommodities(data.commodities);
     if (Array.isArray(data.spec_fields)) setSpecFields(data.spec_fields);
+    if (Array.isArray(data.industries)) setIndustries(data.industries);
     return data;
   }, []);
 
-  return { commodities, specFields, saveOptions };
+  return { commodities, specFields, industries, saveOptions };
 }
