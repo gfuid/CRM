@@ -1,4 +1,5 @@
 const express = require('express');
+const STARTED_AT = new Date().toISOString();
 const cors = require('cors');
 const helmet = require('helmet');
 const compression = require('compression');
@@ -129,6 +130,8 @@ app.get('/health', (req, res) => {
 });
 
 // Mount API v1 routes
+// Public: which code version is running (Render sets RENDER_GIT_COMMIT), to check a deploy went live
+app.get('/api/v1/version', (req, res) => res.json({ success: true, data: { commit: String(process.env.RENDER_GIT_COMMIT || '').slice(0, 7) || 'local', started_at: STARTED_AT } }));
 app.use('/api/v1', apiRoutes);
 
 // 404 & Centralized Error handling

@@ -15,6 +15,18 @@
  */
 export const RELEASES = [
   {
+    id: 'cost-sheet-live-rate',
+    date: '2026-12-11',
+    roles: ['owner', 'staff'],
+    tab: 'shipping',
+    title: 'Cost sheets now take the live exchange rate',
+    summary: 'In a cost sheet, choosing another quote or local currency now loads its live rate at once, and the rate updates every minute.',
+    points: [
+      'The time of the rate shows under the box.',
+      'If you type your own rate it stays; press “Use live rate” to go back.',
+    ],
+  },
+  {
     id: 'lead-industry-types-list',
     date: '2026-12-10',
     roles: ['owner'],

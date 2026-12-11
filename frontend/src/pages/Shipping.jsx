@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Ship, Plus, Calculator, Copy, Trash2, ArrowLeft, Save, Search, FileText, Lock, ListChecks, Info, X } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -106,6 +106,43 @@ function QuoteTable({ sheet, setSheet, r, canMoney }) {
   const cur = sheet.currency?.foreign || 'USD';
   const loc = sheet.currency?.local || 'INR';
   const pick = (term) => set({ term });
+  // Live exchange rate: loaded when the sheet opens and whenever a currency changes, then every minute while the
+  // page is visible. A rate the person types stays until they choose "Use live rate" or change a currency.
+  const [fx, setFx] = useState({ status: '', typed: false, source: '', updated_at: '' });
+  const typedRef = useRef(false);
+  typedRef.current = fx.typed;
+  useEffect(() => {
+    let gone = false;
+    if (cur === loc) {
+      setIn('currency', { rate: 1 });
+      setFx({ status: '', typed: false, source: 'same currency', updated_at: '' });
+      return undefined;
+    }
+    setFx((f) => ({ ...f, status: 'loading', typed: false }));
+    const load = (again) => api.getFxRate(cur, loc)
+      .then((res) => {
+        if (gone) return;
+        const v = Number(res?.data?.rate) || 0;
+        if (!v) { if (!again) setFx((f) => ({ ...f, status: 'error' })); return; }
+        if (again && typedRef.current) return; // keep the rate the person typed
+        setIn('currency', { rate: Math.round(v * 10000) / 10000 });
+        setFx({ status: '', typed: false, source: res.data.source || '', updated_at: res.data.updated_at || '' });
+      })
+      .catch(() => { if (!gone && !again) setFx((f) => ({ ...f, status: 'error' })); });
+    load(false);
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') load(true); }, 60000);
+    return () => { gone = true; clearInterval(timer); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cur, loc]);
+  const useLive = async () => {
+    try {
+      const res = await api.getFxRate(cur, loc);
+      if (res?.data?.rate) {
+        setIn('currency', { rate: Math.round(Number(res.data.rate) * 10000) / 10000 });
+        setFx({ status: '', typed: false, source: res.data.source || '', updated_at: res.data.updated_at || '' });
+      }
+    } catch { setFx((f) => ({ ...f, status: 'error' })); }
+  };
   return (
     <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden" data-quote-table>
       <div className="px-4 pt-4 pb-3 bg-gradient-to-br from-emerald-50 to-white dark:from-emerald-950/30 dark:to-slate-900 border-b border-slate-200 dark:border-slate-800">
@@ -147,7 +184,7 @@ function QuoteTable({ sheet, setSheet, r, canMoney }) {
           <input
             type="number" inputMode="decimal" step="any" aria-label="Exchange rate"
             value={sheet.currency?.rate ?? ''}
-            onChange={(e) => setIn('currency', { rate: e.target.value === '' ? '' : Number(e.target.value) })}
+            onChange={(e) => { setIn('currency', { rate: e.target.value === '' ? '' : Number(e.target.value) }); setFx((f) => ({ ...f, typed: true })); }}
             className={cellInput}
           />
           <CurrencySelect
@@ -155,18 +192,18 @@ function QuoteTable({ sheet, setSheet, r, canMoney }) {
             className="w-[88px] shrink-0 px-1.5 py-2.5 text-xs font-bold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-emerald-500/30 focus:outline-none"
           />
         </div>
-        <button
-          type="button"
-          className="mt-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 cursor-pointer"
-          onClick={async () => {
-            try {
-              const r = await api.getFxRate(cur, loc);
-              if (r?.data?.rate) setIn('currency', { rate: Math.round(Number(r.data.rate) * 10000) / 10000 });
-            } catch { /* keep the typed rate */ }
-          }}
-        >
-          Use live rate
-        </button>
+        <div className="mt-1 text-[11px] text-slate-500" data-quote-fx-status>
+          {fx.status === 'loading' ? 'Getting the live rate…'
+            : fx.status === 'error' && !fx.typed ? 'The live rate could not be loaded. Type the rate.'
+            : fx.typed ? 'Your rate'
+            : fx.source === 'same currency' ? 'Same currency'
+            : fx.source ? rateLabel(fx.source, fx.updated_at) : ''}
+          {(fx.typed || fx.status === 'error') && (
+            <button type="button" className="ml-1.5 font-bold text-emerald-700 dark:text-emerald-400 cursor-pointer" onClick={useLive}>
+              Use live rate
+            </button>
+          )}
+        </div>
       </SheetRow>
 
       {canMoney ? (
