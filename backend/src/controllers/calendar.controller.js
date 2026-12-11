@@ -251,6 +251,8 @@ const feedStatus = (feed) => (feed
     instant: feed.provider === 'google_oauth' ? Object.values(watchesOf(feed)).some((w) => w && w.expires > Date.now()) : undefined,
     calendars: feed.provider === 'google_oauth' ? pickedCalendars(feed) : undefined,
     can_list: feed.provider === 'google_oauth' ? Boolean(feed.can_list) : undefined,
+    can_tasks: feed.provider === 'google_oauth' ? Boolean(feed.can_tasks) : undefined,
+    show_tasks: feed.provider === 'google_oauth' ? Boolean(feed.can_tasks) && feed.show_tasks !== false : undefined,
     label: feed.label || '',
     events: Array.isArray(feed.events) ? feed.events.length : 0,
     last_sync: feed.last_sync || null,
@@ -750,6 +752,14 @@ const syncGoogle = async (feed, now = Date.now()) => {
       // Events of other calendars get the calendar in their id, so two calendars never clash
       for (const ev of list) events.push(calId === 'primary' ? ev : { ...ev, uid: `${calId}|${ev.uid}`.slice(0, 300) });
     }
+    // Google Tasks (only when the person allowed them and keeps them switched on)
+    if (feed.can_tasks && feed.show_tasks !== false) {
+      try {
+        events.push(...await gcal.listTasks(token, addDays(today, -FEED_PAST_DAYS), addDays(today, FEED_FUTURE_DAYS)));
+      } catch (e) {
+        if (e.status === 403 || e.code === 'NO_SCOPE') { const f = feedOf(feed.user_id); if (f) save({ ...f, can_tasks: false }); } else if (e.code !== 'GOOGLE') throw e;
+      }
+    }
     const fresh = feedOf(feed.user_id);
     if (!fresh) return false;
     const changed = sha(events) !== sha(fresh.events || []);
@@ -898,7 +908,9 @@ const readState = (state) => {
 /** POST /calendar/google/start -> { url } of the Google sign-in page. */
 const startGoogle = async (req, res) => {
   if (!gcal.ready()) return ApiResponse.error(res, 'Sign in with Google is not set up on the server yet. Use the secret address for now, or ask the platform admin.', 400);
-  return ApiResponse.success(res, { url: gcal.loginUrl(redirectUri(), makeState(req.cal.me.id, req.cal.ownerId)) });
+  const tasks = Boolean(req.body && req.body.tasks === true);
+  if (tasks && !tasksOffered()) return ApiResponse.error(res, 'Google Tasks is not switched on yet. Please try again later.', 400);
+  return ApiResponse.success(res, { url: gcal.loginUrl(redirectUri(), makeState(req.cal.me.id, req.cal.ownerId), { tasks }) });
 };
 
 const backToApp = (res, params) => res.redirect(302, `${config.appUrl}/?${new URLSearchParams({ tab: 'calendar', ...params }).toString()}`);
@@ -927,7 +939,12 @@ const googleCallback = async (req, res) => {
       push: { ...DEFAULT_PUSH, ...((old && old.push) || {}) },
       push_map: sameAccount ? (old.push_map || {}) : {},
       can_list: String(tokens.scope || '').split(/\s+/).includes(gcal.LIST_SCOPE),
+      can_tasks: String(tokens.scope || '').split(/\s+/).includes(gcal.TASKS_SCOPE),
+      // Allowing Google Tasks switches them on; signing in again keeps the person's choice
+      show_tasks: String(tokens.scope || '').split(/\s+/).includes(gcal.TASKS_SCOPE) && !(old && old.can_tasks && old.show_tasks === false && sameAccount),
       ...(sameAccount && Array.isArray(old.calendars) ? { calendars: old.calendars, calendar_names: old.calendar_names || {} } : {}),
+      // Same account signing in again (e.g. to allow Google Tasks): keep the change-notice channels Google already sends
+      ...(sameAccount ? { watches: watchesOf(old), watch_failed: old.watch_failed || {} } : {}),
       events: [], last_sync: null, last_try: null, last_error: '',
       created_at: now,
     });
@@ -940,13 +957,19 @@ const googleCallback = async (req, res) => {
   }
 };
 
+/** Google Tasks: allowed by the person (can_tasks) and switched on (show_tasks). */
+// GOOGLE_TASKS_ENABLED=true once tasks.readonly is added to the app in Google Cloud (Data Access); until then the
+// "Show my Google Tasks" button stays hidden, so nobody is sent to Google for a permission the app does not list yet.
+const tasksOffered = () => process.env.GOOGLE_TASKS_ENABLED === 'true';
+const tasksInfo = (feed) => ({ tasks_available: tasksOffered() || Boolean(feed.can_tasks), can_tasks: Boolean(feed.can_tasks), show_tasks: Boolean(feed.can_tasks) && feed.show_tasks !== false });
+
 /** GET /calendar/feed/calendars -> the person's Google calendars and which ones the CRM reads. */
 const getGoogleCalendars = async (req, res) => {
   const feed = feedOf(req.cal.me.id);
   if (!feed || feed.provider !== 'google_oauth') return ApiResponse.error(res, 'Sign in with Google first.', 400);
   const picked = pickedCalendars(feed);
   if (!feed.can_list) {
-    return ApiResponse.success(res, { can_list: false, calendars: [{ id: 'primary', name: feed.google_email || 'My calendar', primary: true, color: '', selected: picked.includes('primary') }] });
+    return ApiResponse.success(res, { can_list: false, ...tasksInfo(feed), calendars: [{ id: 'primary', name: feed.google_email || 'My calendar', primary: true, color: '', selected: picked.includes('primary') }] });
   }
   let list;
   try {
@@ -956,7 +979,7 @@ const getGoogleCalendars = async (req, res) => {
       // The permission was not ticked: ask to sign in again
       const f = feedOf(req.cal.me.id);
       if (f) save({ ...f, can_list: false });
-      return ApiResponse.success(res, { can_list: false, calendars: [{ id: 'primary', name: feed.google_email || 'My calendar', primary: true, color: '', selected: picked.includes('primary') }] });
+      return ApiResponse.success(res, { can_list: false, ...tasksInfo(feed), calendars: [{ id: 'primary', name: feed.google_email || 'My calendar', primary: true, color: '', selected: picked.includes('primary') }] });
     }
     return ApiResponse.error(res, e.message, 502);
   }
@@ -964,7 +987,7 @@ const getGoogleCalendars = async (req, res) => {
   for (const c of list) names[c.id] = c.name;
   const f = feedOf(req.cal.me.id);
   if (f) save({ ...f, calendar_names: names });
-  return ApiResponse.success(res, { can_list: true, calendars: list.map((c) => ({ ...c, selected: picked.includes(c.id) })) });
+  return ApiResponse.success(res, { can_list: true, ...tasksInfo(feed), calendars: list.map((c) => ({ ...c, selected: picked.includes(c.id) })) });
 };
 
 /** PUT /calendar/feed/calendars { ids: [...] } -> read only these calendars (none is allowed). */
@@ -977,7 +1000,8 @@ const setGoogleCalendars = async (req, res) => {
   const ids = [...new Set(raw.filter((x) => typeof x === 'string'))];
   if (ids.some((x) => !known.has(x))) return ApiResponse.error(res, 'One of these calendars was not found. Close this window and open it again.', 400);
   if (ids.length > MAX_PICKED_CALENDARS) return ApiResponse.error(res, `Choose at most ${MAX_PICKED_CALENDARS} calendars.`, 400);
-  save({ ...feed, calendars: ids });
+  const showTasks = typeof req.body.tasks === 'boolean' ? req.body.tasks : feed.show_tasks;
+  save({ ...feed, calendars: ids, show_tasks: showTasks });
   // Read again now so the calendar shows the new choice straight away
   const f = feedOf(req.cal.me.id);
   if (!syncing.has(f.id)) {
@@ -986,7 +1010,8 @@ const setGoogleCalendars = async (req, res) => {
   } else readSoon(req.cal.me.id, 1500);
   const fresh = feedOf(req.cal.me.id);
   notifyCompany(fresh.owner_id);
-  return ApiResponse.success(res, feedStatus(fresh), ids.length ? `Saved. ${ids.length} calendar${ids.length === 1 ? '' : 's'} will show in the CRM.` : 'Saved. No Google calendar will show in the CRM; your CRM items still go to Google.');
+  const tasksNote = fresh.can_tasks ? (fresh.show_tasks !== false ? ' Your Google Tasks show too.' : '') : '';
+  return ApiResponse.success(res, feedStatus(fresh), (ids.length ? `Saved. ${ids.length} calendar${ids.length === 1 ? '' : 's'} will show in the CRM.` : 'Saved. No Google calendar will show in the CRM; your CRM items still go to Google.') + tasksNote);
 };
 
 /** PUT /calendar/feed/settings { push: { entries, tasks, followups, leads } } */

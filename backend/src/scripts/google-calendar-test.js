@@ -15,6 +15,7 @@ process.env.GOOGLE_TOKEN_URL = `${G}/token`;
 process.env.GOOGLE_CAL_API = `${G}/cal`;
 process.env.GOOGLE_USERINFO_URL = `${G}/userinfo`;
 process.env.GOOGLE_REVOKE_URL = `${G}/revoke`;
+process.env.GOOGLE_TASKS_API = `${G}/tasks`;
 delete process.env.GOOGLE_CLIENT_ID;
 delete process.env.GOOGLE_CLIENT_SECRET;
 
@@ -45,7 +46,15 @@ const google = {
     { id: 'boss@gmail.com', accessRole: 'writer', summary: 'Ravi (shared with Priya)', backgroundColor: '#ff7537' },
   ],
   noWatch: new Set(['family123@group.calendar.google.com']), // like a holidays calendar: no change notices
+  tasksGranted: false, // the person allowed Google Tasks
+  // Google Tasks: due is a day (Google keeps no time); one task has no due date
+  tasks: [
+    { id: 't1', title: 'Send samples to Dubai', due: `${shift(1)}T00:00:00.000Z`, status: 'needsAction' },
+    { id: 't2', title: 'Call the bank', due: `${shift(2)}T00:00:00.000Z`, status: 'completed' },
+    { id: 't3', title: 'Someday idea', status: 'needsAction' },
+  ],
 };
+const TASKS_SCOPE = 'https://www.googleapis.com/auth/tasks.readonly';
 const addUserEvent = (summary, startIso, endIso, extra = {}, cal = 'primary') => {
   const id = `ev${google.nextId++}`;
   google.events.set(id, { id, status: 'confirmed', summary, start: { dateTime: startIso }, end: { dateTime: endIso }, ...extra, _cal: cal });
@@ -67,7 +76,8 @@ global.fetch = async (url, opts = {}) => {
     if (p.get('grant_type') === 'authorization_code') {
       if (p.get('code') !== 'good-code') return json(400, { error: 'invalid_grant' });
       if (p.get('redirect_uri') !== 'https://api.example.test/api/v1/calendar/google/callback') return json(400, { error: 'redirect_uri_mismatch' });
-      const scope = google.tokenMode === 'no_scope' ? 'openid email' : google.tokenMode === 'no_list' ? 'openid email https://www.googleapis.com/auth/calendar.events' : `openid email https://www.googleapis.com/auth/calendar.events ${LIST_SCOPE}`;
+      const scope = google.tokenMode === 'no_scope' ? 'openid email' : google.tokenMode === 'no_list' ? 'openid email https://www.googleapis.com/auth/calendar.events' : `openid email https://www.googleapis.com/auth/calendar.events ${LIST_SCOPE}${google.tokenMode === 'tasks' ? ` ${TASKS_SCOPE}` : ''}`;
+      if (google.tokenMode === 'tasks') google.tasksGranted = true;
       return json(200, { access_token: 'acc-1', refresh_token: REFRESH, expires_in: 3599, scope });
     }
     if (p.get('refresh_token') !== REFRESH) return json(400, { error: 'invalid_grant' });
@@ -78,6 +88,15 @@ global.fetch = async (url, opts = {}) => {
   const auth = (opts.headers && (opts.headers.Authorization || opts.headers.authorization)) || '';
   if (!/^Bearer acc-/.test(auth)) return json(401, { error: { message: 'Invalid Credentials' } });
   if (path.startsWith('/cal/users/me/calendarList')) return json(200, { items: google.calendars });
+  if (path.startsWith('/tasks/')) {
+    if (!google.tasksGranted) return json(403, { error: { message: 'Request had insufficient authentication scopes.' } });
+    if (path.startsWith('/tasks/users/@me/lists')) return json(200, { items: [{ id: 'list1', title: 'My Tasks' }] });
+    if (path.startsWith('/tasks/lists/list1/tasks')) {
+      const q = new URLSearchParams(path.split('?')[1] || '');
+      const from = Date.parse(q.get('dueMin')); const to = Date.parse(q.get('dueMax'));
+      return json(200, { items: google.tasks.filter((x) => x.due && Date.parse(x.due) >= from && Date.parse(x.due) <= to) });
+    }
+  }
   const calMatch = /^\/cal\/calendars\/([^/?]+)\/events/.exec(path);
   const calId = calMatch ? decodeURIComponent(calMatch[1]) : '';
   if (calMatch && calId !== 'primary' && !google.calendars.some((c) => c.id === calId)) return json(404, { error: { message: 'Not Found' } });
@@ -305,6 +324,37 @@ const byKey = (prefix) => crmEvents().find((e) => String(e.extendedProperties.pr
     resync.status === 200 && off.status === 200 && crmEvents().filter((e) => e.extendedProperties.private.crm_key !== 'task:old').length === 0 && google.revoked.includes(REFRESH) && !dataStore.waRecords.some((r) => r.kind === 'cal_feed' && r.user_id === s1.id) && google.events.has('ev1'));
   rec('GC-20', 'Server', 'Disconnect also tells Google to stop sending change notices', 'channel stopped', google.stopped.join(','), google.stopped.includes(ch.id));
   rec('GC-15', 'Server', 'The person\'s own Google events are never touched', 'Dentist still there', google.events.get('ev1')?.summary, google.events.get('ev1')?.summary === 'Dentist');
+
+  // 5. Google Tasks: an extra permission, asked only when the person presses "Show my Google Tasks"
+  const tasksOff = await call('POST', '/calendar/google/start', S1, { tasks: true });
+  process.env.GOOGLE_TASKS_ENABLED = 'true';
+  const startT = new URL((await call('POST', '/calendar/google/start', S1, { tasks: true })).data.data.url);
+  const plain = new URL((await call('POST', '/calendar/google/start', S1)).data.data.url);
+  google.tokenMode = 'tasks';
+  const cbT = await call('GET', `/calendar/google/callback?state=${encodeURIComponent(startT.searchParams.get('state'))}&code=good-code`);
+  google.tokenMode = 'ok';
+  const ownerT = titles((await call('GET', `/calendar?from=${shift(-1)}&to=${shift(10)}`, A)).data.data.items);
+  const listT = (await call('GET', '/calendar/feed/calendars', S1)).data.data;
+  rec('GC-26', 'Staff', 'Allowing Google Tasks (asked only by its own button) shows tasks with a due date on their day; done tasks are marked; tasks without a date are left out', 'scope only with tasks; 2 tasks shown',
+    `${startT.searchParams.get('scope').includes(TASKS_SCOPE)}/${plain.searchParams.get('scope').includes(TASKS_SCOPE)} ${new URL(cbT.location).searchParams.get('gcal')} | ${ownerT.filter((x) => /^Task/.test(x)).join(',')} | can=${listT.can_tasks} show=${listT.show_tasks}`,
+    tasksOff.status === 400 && startT.searchParams.get('scope').includes(TASKS_SCOPE) && !plain.searchParams.get('scope').includes(TASKS_SCOPE) && new URL(cbT.location).searchParams.get('gcal') === 'connected'
+    && ownerT.includes('Task: Send samples to Dubai') && ownerT.includes('Task done: Call the bank') && !ownerT.some((x) => /Someday idea/.test(x)) && listT.can_tasks === true && listT.show_tasks === true);
+  const offT = await call('PUT', '/calendar/feed/calendars', S1, { ids: ['primary'], tasks: false });
+  const ownerT2 = titles((await call('GET', `/calendar?from=${shift(-1)}&to=${shift(10)}`, A)).data.data.items);
+  const onT = await call('PUT', '/calendar/feed/calendars', S1, { ids: ['primary'], tasks: true });
+  const ownerT3 = titles((await call('GET', `/calendar?from=${shift(-1)}&to=${shift(10)}`, A)).data.data.items);
+  rec('GC-27', 'Staff', 'Unticking "Google Tasks" hides them; ticking it again brings them back', 'hidden, then shown',
+    `${offT.status} ${ownerT2.filter((x) => /^Task/.test(x)).length} / ${onT.status} ${ownerT3.filter((x) => /^Task/.test(x)).length} ${onT.data?.message}`,
+    offT.status === 200 && !ownerT2.some((x) => /^Task/.test(x)) && onT.status === 200 && ownerT3.includes('Task: Send samples to Dubai') && /Google Tasks/.test(onT.data.message));
+  // Signing in again (same account) keeps the change-notice channel
+  const fBefore = dataStore.waRecords.find((r) => r.kind === 'cal_feed' && r.user_id === s1.id);
+  const chBefore = fBefore.watches && fBefore.watches.primary && fBefore.watches.primary.id;
+  const again = new URL((await call('POST', '/calendar/google/start', S1)).data.data.url);
+  await call('GET', `/calendar/google/callback?state=${encodeURIComponent(again.searchParams.get('state'))}&code=good-code`);
+  const fAfter = dataStore.waRecords.find((r) => r.kind === 'cal_feed' && r.user_id === s1.id);
+  rec('GC-28', 'Server', 'Signing in again with the same Google account keeps the change-notice channel and the Tasks choice', 'same channel, tasks still allowed',
+    `${chBefore} -> ${fAfter.watches && fAfter.watches.primary && fAfter.watches.primary.id} can_tasks=${fAfter.can_tasks}`,
+    Boolean(chBefore) && fAfter.watches.primary.id === chBefore);
 
   server.close();
   const failed = results.filter((r) => r.result === 'FAIL');

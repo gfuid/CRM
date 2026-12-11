@@ -10,6 +10,9 @@
 // calendarlist.readonly: the names of the person's calendars, so they can choose which ones the CRM reads
 const LIST_SCOPE = 'https://www.googleapis.com/auth/calendar.calendarlist.readonly';
 const SCOPES = ['openid', 'email', 'https://www.googleapis.com/auth/calendar.events', LIST_SCOPE];
+// tasks.readonly: the person's Google Tasks (with a due date) shown in the CRM calendar. Asked only when the person
+// presses "Show my Google Tasks" (an extra Google permission), so the normal calendar sign-in never changes.
+const TASKS_SCOPE = 'https://www.googleapis.com/auth/tasks.readonly';
 /** Private marker on every event the CRM creates, so they are never read back as the person's own events. */
 const CRM_MARK = 'ttcrm';
 
@@ -18,6 +21,7 @@ const clientSecret = () => String(process.env.GOOGLE_CLIENT_SECRET || '').trim()
 const dialogUrl = () => process.env.GOOGLE_OAUTH_DIALOG || 'https://accounts.google.com/o/oauth2/v2/auth';
 const tokenUrl = () => process.env.GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token';
 const apiBase = () => (process.env.GOOGLE_CAL_API || 'https://www.googleapis.com/calendar/v3').replace(/\/$/, '');
+const tasksBase = () => (process.env.GOOGLE_TASKS_API || 'https://tasks.googleapis.com/tasks/v1').replace(/\/$/, '');
 const userinfoUrl = () => process.env.GOOGLE_USERINFO_URL || 'https://openidconnect.googleapis.com/v1/userinfo';
 const revokeUrl = () => process.env.GOOGLE_REVOKE_URL || 'https://oauth2.googleapis.com/revoke';
 
@@ -28,12 +32,12 @@ const fail = (message, code, status) => { const e = new Error(message); e.code =
 const readJson = async (res) => { try { return await res.json(); } catch { return {}; } };
 
 /** The Google sign-in page. */
-const loginUrl = (redirectUri, state) => {
+const loginUrl = (redirectUri, state, { tasks = false } = {}) => {
   const q = new URLSearchParams({
     client_id: clientId(),
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope: SCOPES.join(' '),
+    scope: (tasks ? [...SCOPES, TASKS_SCOPE] : SCOPES).join(' '),
     access_type: 'offline', // a refresh token, so the CRM keeps working after the hour-long access token ends
     prompt: 'consent', // always return a refresh token, also when the person connected before
     include_granted_scopes: 'true',
@@ -87,10 +91,10 @@ const emailOf = async (token) => {
   } catch { return ''; }
 };
 
-const api = async (token, method, path, body) => {
+const api = async (token, method, path, body, base = apiBase()) => {
   let res;
   try {
-    res = await fetch(`${apiBase()}${path}`, {
+    res = await fetch(`${base}${path}`, {
       method,
       headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
@@ -189,10 +193,39 @@ const listCalendars = async (token) => {
   return out;
 };
 
+/**
+ * Google Tasks with a due date between two days (needs TASKS_SCOPE), from every task list:
+ * [{ uid, title, all_day: true, start, end, done }]. Google keeps only the day of a task, not a time.
+ */
+const listTasks = async (token, fromDay, toDay, max = 500) => {
+  const out = [];
+  const lists = await api(token, 'GET', '/users/@me/lists?maxResults=100', undefined, tasksBase());
+  for (const l of (lists.items || []).slice(0, 20)) {
+    let pageToken = '';
+    for (let page = 0; page < 5 && out.length < max; page += 1) {
+      const q = new URLSearchParams({ dueMin: `${fromDay}T00:00:00.000Z`, dueMax: `${toDay}T00:00:00.000Z`, showCompleted: 'true', showHidden: 'true', maxResults: '100' });
+      if (pageToken) q.set('pageToken', pageToken);
+      const j = await api(token, 'GET', `/lists/${encodeURIComponent(l.id)}/tasks?${q.toString()}`, undefined, tasksBase());
+      for (const t of j.items || []) {
+        if (t.deleted || !t.due) continue;
+        const day = String(t.due).slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+        const next = new Date(Date.parse(`${day}T00:00:00Z`) + 864e5).toISOString();
+        const done = t.status === 'completed';
+        out.push({ uid: `gtask|${String(t.id || '').slice(0, 200)}`, title: `${done ? 'Task done' : 'Task'}: ${String(t.title || '(No title)').slice(0, 180)}`, location: '', all_day: true, start: `${day}T00:00:00.000Z`, end: next, done });
+        if (out.length >= max) break;
+      }
+      pageToken = j.nextPageToken || '';
+      if (!pageToken) break;
+    }
+  }
+  return out;
+};
+
 const revoke = async (refreshToken) => {
   try {
     await fetch(revokeUrl(), { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: refreshToken }).toString(), signal: AbortSignal.timeout(10000) });
   } catch { /* the token is deleted on our side anyway */ }
 };
 
-module.exports = { ready, loginUrl, exchangeCode, accessToken, emailOf, listEvents, insertEvent, patchEvent, deleteEvent, watchEvents, stopChannel, listCalendars, revoke, CRM_MARK, SCOPES, LIST_SCOPE };
+module.exports = { ready, loginUrl, exchangeCode, accessToken, emailOf, listEvents, insertEvent, patchEvent, deleteEvent, watchEvents, stopChannel, listCalendars, listTasks, revoke, CRM_MARK, SCOPES, LIST_SCOPE, TASKS_SCOPE };

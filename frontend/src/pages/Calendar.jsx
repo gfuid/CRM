@@ -239,29 +239,39 @@ function SecretAddressSteps({ connected }) {
 }
 
 /** Which of my Google calendars show in the CRM (each person chooses; the main one until they do). */
-function GoogleCalendarPicker({ isOwner, onSignIn, onSaved, busy: outerBusy }) {
+function GoogleCalendarPicker({ isOwner, onSignIn, onAllowTasks, onSaved, busy: outerBusy }) {
   const [list, setList] = useState(null);
   const [canList, setCanList] = useState(true);
   const [picked, setPicked] = useState([]);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState(null);
+  // Google Tasks: allowed by the person (an extra Google permission) and switched on
+  const [canTasks, setCanTasks] = useState(false);
+  const [savedTasks, setSavedTasks] = useState(false);
+  const [tasksOn, setTasksOn] = useState(false);
+  const [tasksAvailable, setTasksAvailable] = useState(false);
 
   useEffect(() => {
     let live = true;
     cal('/feed/calendars')
-      .then((r) => { if (!live) return; setList(r.data.calendars); setCanList(r.data.can_list); setPicked(r.data.calendars.filter((c) => c.selected).map((c) => c.id)); })
+      .then((r) => {
+        if (!live) return;
+        setList(r.data.calendars); setCanList(r.data.can_list); setPicked(r.data.calendars.filter((c) => c.selected).map((c) => c.id));
+        setTasksAvailable(Boolean(r.data.tasks_available)); setCanTasks(Boolean(r.data.can_tasks)); setSavedTasks(Boolean(r.data.show_tasks)); setTasksOn(Boolean(r.data.show_tasks));
+      })
       .catch((e) => live && setMsg({ type: 'error', text: e.message }));
     return () => { live = false; };
   }, []);
 
   const saved = list ? list.filter((c) => c.selected).map((c) => c.id).sort().join(',') : '';
-  const dirty = list && [...picked].sort().join(',') !== saved;
+  const dirty = list && ([...picked].sort().join(',') !== saved || (canTasks && tasksOn !== savedTasks));
   const toggle = (id, on) => setPicked((p) => (on ? [...p, id] : p.filter((x) => x !== id)));
   const save = async () => {
     setSaving(true); setMsg(null);
     try {
-      const r = await cal('/feed/calendars', 'PUT', { ids: picked });
+      const r = await cal('/feed/calendars', 'PUT', canTasks ? { ids: picked, tasks: tasksOn } : { ids: picked });
       setList((l) => l.map((c) => ({ ...c, selected: picked.includes(c.id) })));
+      setSavedTasks(tasksOn);
       setMsg({ type: 'success', text: r.message });
       onSaved(r.data);
     } catch (e) {
@@ -290,6 +300,21 @@ function GoogleCalendarPicker({ isOwner, onSignIn, onSaved, busy: outerBusy }) {
               </label>
             ))}
           </div>
+          {tasksAvailable && <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800" data-cal-pick-tasks>
+            {canTasks ? (
+              <label className="flex items-center gap-2 cursor-pointer select-none">
+                <input type="checkbox" className="accent-emerald-600" checked={tasksOn} disabled={saving || Boolean(outerBusy)} onChange={(e) => setTasksOn(e.target.checked)} />
+                <ListTodo size={13} className="text-blue-600 shrink-0" />
+                <span className="font-medium text-slate-800 dark:text-slate-100">Google Tasks</span>
+                <span className="text-[10px] text-slate-500">tasks with a date, on their day</span>
+              </label>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                <span>Want your Google Tasks in the CRM calendar too?</span>
+                <button className={`${secondary} !py-1`} onClick={onAllowTasks} disabled={Boolean(outerBusy)} data-cal-allow-tasks><GoogleLogo size={13} /> Show my Google Tasks</button>
+              </div>
+            )}
+          </div>}
           {!canList && (
             <div className="mt-2 rounded-md bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 p-2 text-[11px] text-amber-900 dark:text-amber-100" data-cal-pick-signin>
               To choose your other calendars (for example a work or holidays calendar), sign in with Google again and allow the CRM to see your calendar list.
@@ -333,10 +358,10 @@ function GoogleConnect({ isOwner, onClose, onChanged }) {
       setBusy('');
     }
   };
-  const signIn = async () => {
+  const signIn = async (opts) => {
     setBusy('google'); setMsg(null);
     try {
-      const r = await cal('/google/start', 'POST');
+      const r = await cal('/google/start', 'POST', opts && opts.tasks ? { tasks: true } : undefined);
       window.location.assign(r.data.url);
     } catch (e) {
       setMsg({ type: 'error', text: e.message });
@@ -391,7 +416,7 @@ function GoogleConnect({ isOwner, onClose, onChanged }) {
                 <p className="mt-2 text-[11px] text-slate-500">They show in Google with “From Travel-Trade CRM”. Changes in the CRM update them within a few minutes; a finished task or deleted entry is removed. Change them in the CRM, not in Google.</p>
               </div>
             )}
-            {twoWay && <GoogleCalendarPicker isOwner={isOwner} busy={busy} onSignIn={signIn} onSaved={(s) => { setStatus(s); onChanged(); }} />}
+            {twoWay && <GoogleCalendarPicker isOwner={isOwner} busy={busy} onSignIn={() => signIn()} onAllowTasks={() => signIn({ tasks: true })} onSaved={(s) => { setStatus(s); onChanged(); }} />}
             <div className="flex flex-wrap gap-2 pt-1">
               <button className={secondary} disabled={Boolean(busy)} onClick={() => run('sync', () => cal('/feed/sync', 'POST'))}>{busy === 'sync' ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />} Refresh now</button>
               <button className={`${secondary} !text-rose-600`} disabled={Boolean(busy)} onClick={disconnect}>{busy === 'off' ? <Loader2 size={14} className="animate-spin" /> : <Unlink size={14} />} Disconnect</button>

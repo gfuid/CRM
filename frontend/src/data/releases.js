@@ -15,6 +15,18 @@
  */
 export const RELEASES = [
   {
+    id: 'google-tasks-in-calendar',
+    date: '2026-12-11',
+    roles: ['owner', 'staff'],
+    tab: 'calendar',
+    title: 'Your Google Tasks in the CRM calendar',
+    summary: 'Calendar → Google Calendar connected → “Show my Google Tasks”. Google asks once for permission; then your tasks with a date show on their day.',
+    points: [
+      'Done tasks show as “Task done”. Tasks without a date are not shown.',
+      'Untick “Google Tasks” in the same list to hide them again.',
+    ],
+  },
+  {
     id: 'cost-sheet-live-rate',
     date: '2026-12-11',
     roles: ['owner', 'staff'],
