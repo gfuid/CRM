@@ -25,7 +25,7 @@ const call = async (method, path, token, { json, query, headers = {}, body, time
     const res = await fetch(url, {
       method,
       signal: ctrl.signal,
-      headers: { Authorization: `Bearer ${token}`, ...(json ? { 'Content-Type': 'application/json' } : {}), ...headers },
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(json ? { 'Content-Type': 'application/json' } : {}), ...headers },
       body: json ? JSON.stringify(json) : body,
     });
     let data = null;
@@ -66,4 +66,16 @@ const sendMessage = (phoneId, token, payload) =>
 const markRead = (phoneId, token, messageId) =>
   call('POST', `${phoneId}/messages`, token, { json: { messaging_product: 'whatsapp', status: 'read', message_id: messageId } }).catch(() => null);
 
-module.exports = { graphBase, getPhoneNumber, listTemplates, createTemplate, deleteTemplate, uploadHeaderSample, sendMessage, markRead };
+/* ---- One-click setup (Embedded Signup, for a Meta Tech Provider app) ---- */
+
+/** The code from "Connect with Facebook" -> the company's business token for our app. */
+const exchangeCode = (appId, appSecret, code) => call('GET', 'oauth/access_token', '', { query: { client_id: appId, client_secret: appSecret, code } });
+
+/** Send this WhatsApp account's updates (ticks, replies) to the company's own webhook link in the CRM. */
+const subscribeApp = (wabaId, token, callbackUrl, verifyToken) =>
+  call('POST', `${wabaId}/subscribed_apps`, token, { json: { override_callback_uri: callbackUrl, verify_token: verifyToken } });
+
+/** Turn the number on for the Cloud API. `pin` = its 6-digit two-step verification PIN. */
+const registerPhone = (phoneId, token, pin) => call('POST', `${phoneId}/register`, token, { json: { messaging_product: 'whatsapp', pin } });
+
+module.exports = { exchangeCode, subscribeApp, registerPhone, graphBase, getPhoneNumber, listTemplates, createTemplate, deleteTemplate, uploadHeaderSample, sendMessage, markRead };

@@ -114,6 +114,9 @@ const mask = (s) => (s ? {
   app_id: s.app_id || '',
   has_token: Boolean(s.token_enc),
   has_app_secret: Boolean(s.app_secret_enc),
+  via: s.via || 'manual', // 'embedded' = connected with the one-click "Connect with Facebook"
+  has_pin: Boolean(s.pin_enc),
+  webhook_auto: Boolean(s.webhook_auto),
   display_phone: s.display_phone || '',
   verified_name: s.verified_name || '',
   quality: s.quality || '',
@@ -189,6 +192,80 @@ const saveSettings = async (req, res) => {
   return ApiResponse.success(res, mask(s), `Connected to ${s.display_phone || 'your WhatsApp number'}`);
 };
 
+/* ---- One-click setup: "Connect with Facebook" (Meta Embedded Signup) ----
+ * Works once the platform's Meta app is a WhatsApp Tech Provider. Render env:
+ *   WA_APP_ID (or META_APP_ID), WA_APP_SECRET (or META_APP_SECRET), WA_ES_CONFIG_ID (Facebook Login for Business configuration).
+ * Without all three the button is hidden and companies connect by hand as before. */
+const embedded = () => {
+  const appId = String(process.env.WA_APP_ID || process.env.META_APP_ID || '').trim();
+  const secret = String(process.env.WA_APP_SECRET || process.env.META_APP_SECRET || '').trim();
+  const configId = String(process.env.WA_ES_CONFIG_ID || '').trim();
+  return { appId, secret, configId, on: Boolean(appId && secret && configId) };
+};
+
+/** GET /embedded: what the browser needs to open Facebook's sign-up window (never the secret). */
+const getEmbedded = async (req, res) => {
+  const e = embedded();
+  return ApiResponse.success(res, {
+    available: e.on,
+    app_id: e.on ? e.appId : '',
+    config_id: e.on ? e.configId : '',
+    graph_version: (graph.graphBase().match(/v\d+\.\d+/) || ['v21.0'])[0],
+  });
+};
+
+/** POST /embedded/finish { code, waba_id, phone_number_id, pin? }: finish the one-click setup. */
+const finishEmbedded = async (req, res) => {
+  const e = embedded();
+  if (!e.on) return ApiResponse.error(res, 'One-click setup is not switched on yet. Connect by hand below.', 400);
+  const b = req.body || {};
+  const code = str(b.code, 2000);
+  const phoneId = digits(b.phone_number_id).slice(0, 40);
+  const wabaId = digits(b.waba_id).slice(0, 40);
+  if (!code || !phoneId || !wabaId) return ApiResponse.error(res, 'Facebook did not send the account details. Finish every step in the Facebook window and try again.', 400);
+  let tk;
+  try {
+    tk = (await graph.exchangeCode(e.appId, e.secret, code)).access_token;
+    if (!tk) throw new Error('no token');
+  } catch (err) {
+    return ApiResponse.error(res, `Facebook did not accept the sign-in: ${err.message}. Please try again.`, 400);
+  }
+  const s = ensureSettings(req.user.id);
+  const notes = [];
+  // A new number must be registered for the Cloud API; one already registered answers with an error we only note
+  const pin = /^\d{6}$/.test(String(b.pin || '')) ? String(b.pin) : String(crypto.randomInt(100000, 1000000));
+  let registered = false;
+  try { await graph.registerPhone(phoneId, tk, pin); registered = true; } catch (err) { notes.push(`Number: ${err.message}`); }
+  let info;
+  try {
+    info = await graph.getPhoneNumber(phoneId, tk);
+  } catch (err) {
+    return ApiResponse.error(res, `WhatsApp did not accept this number: ${err.message}`, 400);
+  }
+  // Ticks and replies for this account go straight to this company's webhook link
+  let hooked = false;
+  try { await graph.subscribeApp(wabaId, tk, webhookUrl(s), s.verify_token); hooked = true; } catch (err) { notes.push(`Webhook: ${err.message}`); }
+  Object.assign(s, {
+    via: 'embedded',
+    phone_number_id: phoneId,
+    waba_id: wabaId,
+    app_id: e.appId,
+    token_enc: mailer.encryptSecret(tk),
+    app_secret_enc: '', // updates are signed with the platform app's secret (see receiveWebhook)
+    pin_enc: registered ? mailer.encryptSecret(pin) : s.pin_enc || '',
+    webhook_auto: hooked,
+    display_phone: info.display_phone_number || '',
+    verified_name: info.verified_name || '',
+    quality: info.quality_rating || '',
+    tier: info.messaging_limit_tier || s.tier || 'TIER_250',
+    connected_at: nowIso(),
+    updated_at: nowIso(),
+  });
+  save(s);
+  const msg = `Connected to ${s.display_phone || 'your WhatsApp number'}.${hooked ? ' Delivery ticks and replies are set up too.' : ''}${notes.length ? ` Note: ${notes.join(' ')}` : ''}`;
+  return ApiResponse.success(res, { ...mask(s), pin: registered && !b.pin ? pin : undefined, notes }, msg);
+};
+
 const saveRates = async (req, res) => {
   const b = req.body || {};
   const s = ensureSettings(req.user.id);
@@ -209,7 +286,7 @@ const saveRates = async (req, res) => {
 const disconnect = async (req, res) => {
   const s = settingsOf(req.user.id);
   if (s) {
-    Object.assign(s, { token_enc: '', app_secret_enc: '', connected_at: null, updated_at: nowIso() });
+    Object.assign(s, { token_enc: '', app_secret_enc: '', connected_at: null, via: s.via, webhook_auto: false, updated_at: nowIso() });
     save(s);
   }
   return ApiResponse.success(res, mask(s), 'WhatsApp number disconnected');
@@ -904,9 +981,11 @@ const STATUS_RANK = { sent: 1, delivered: 2, read: 3, failed: 4 };
 const receiveWebhook = async (req, res) => {
   const s = settingsByKey(req.params.key);
   if (!s) return res.status(404).end();
-  if (s.app_secret_enc) {
+  // Hand-connected: the company's own app secret (if saved). One-click: the platform app's secret.
+  const secret = s.app_secret_enc ? mailer.decryptSecret(s.app_secret_enc) : s.via === 'embedded' ? embedded().secret : '';
+  if (secret) {
     const sig = String(req.headers['x-hub-signature-256'] || '');
-    const expected = `sha256=${crypto.createHmac('sha256', mailer.decryptSecret(s.app_secret_enc)).update(req.rawBody || Buffer.from(JSON.stringify(req.body || {}))).digest('hex')}`;
+    const expected = `sha256=${crypto.createHmac('sha256', secret).update(req.rawBody || Buffer.from(JSON.stringify(req.body || {}))).digest('hex')}`;
     if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return res.status(401).end();
   }
   res.status(200).end(); // Meta wants a quick 200; work continues below
@@ -1039,7 +1118,7 @@ const startWhatsAppScheduler = () => {
 module.exports = {
   requireFeature, getStatus, getSettings, saveSettings, saveRates, disconnect,
   uploadMedia, getMedia,
-  requireInbox, listTeam, assignChat, addNote, setTemplatePicture, audienceOptions, pauseCampaign, cancelCampaign,
+  getEmbedded, finishEmbedded, requireInbox, listTeam, assignChat, addNote, setTemplatePicture, audienceOptions, pauseCampaign, cancelCampaign,
   listTemplates, syncTemplates, createTemplate, deleteTemplate,
   listTags, previewAudience, createCampaign, listCampaigns, getCampaign, sendCampaign, deleteCampaign,
   listChats, getChat, replyInChat,

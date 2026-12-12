@@ -28,6 +28,8 @@ router.get('/dashboard', asyncHandler(wa.getDashboard));
 
 router.get('/settings', asyncHandler(wa.getSettings));
 router.put('/settings', asyncHandler(wa.saveSettings));
+router.get('/embedded', asyncHandler(wa.getEmbedded));
+router.post('/embedded/finish', asyncHandler(wa.finishEmbedded));
 router.put('/settings/rates', asyncHandler(wa.saveRates));
 router.post('/settings/disconnect', asyncHandler(wa.disconnect));
 

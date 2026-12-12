@@ -700,6 +700,78 @@ function CopyField({ value, name }) {
   );
 }
 
+/** Facebook's JavaScript SDK, loaded once, for the one-click "Connect with Facebook" window. */
+let fbSdk = null;
+const loadFacebook = (appId, version) => {
+  if (!fbSdk) {
+    fbSdk = new Promise((resolve, reject) => {
+      window.fbAsyncInit = () => { window.FB.init({ appId, autoLogAppEvents: true, xfbml: false, version }); resolve(window.FB); };
+      const el = document.createElement('script');
+      el.src = 'https://connect.facebook.net/en_US/sdk.js';
+      el.async = true; el.defer = true; el.crossOrigin = 'anonymous';
+      el.onerror = () => { fbSdk = null; reject(new Error('Facebook could not be loaded. Check the internet or an ad blocker, then try again.')); };
+      document.body.appendChild(el);
+    });
+  }
+  return fbSdk;
+};
+
+/**
+ * One-click setup (Meta Embedded Signup): Facebook's window creates or picks the WhatsApp Business account and number;
+ * it posts the account ids to this page and FB.login returns a code; the server swaps the code for the token.
+ */
+function ConnectWithFacebook({ es, connected, onDone }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const start = async () => {
+    setBusy(true); setMsg(null);
+    let ids = null;
+    const onMessage = (ev) => {
+      if (!/(^|\.)facebook\.com$/.test(new URL(ev.origin).hostname)) return;
+      try {
+        const d = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
+        if (d && d.type === 'WA_EMBEDDED_SIGNUP') {
+          if (String(d.event || '').startsWith('FINISH')) ids = d.data || {};
+          else if (d.event === 'CANCEL') ids = { cancelled: true, step: d.data && d.data.current_step };
+          else if (d.event === 'ERROR') ids = { error: (d.data && d.data.error_message) || 'Facebook reported an error' };
+        }
+      } catch { /* not ours */ }
+    };
+    window.addEventListener('message', onMessage);
+    try {
+      const FB = await loadFacebook(es.app_id, es.graph_version);
+      const code = await new Promise((resolve) => {
+        FB.login((resp) => resolve(resp && resp.authResponse ? resp.authResponse.code : ''), {
+          config_id: es.config_id, response_type: 'code', override_default_response_type: true,
+          extras: { setup: {}, featureType: '', sessionInfoVersion: '3' },
+        });
+      });
+      await new Promise((r) => setTimeout(r, 800)); // the account ids may arrive just after the window closes
+      if (ids && ids.error) throw new Error(ids.error);
+      if (!code || !ids || ids.cancelled) throw new Error('The Facebook window was closed before the end. Press the button and finish every step.');
+      const r = await api.wa('/embedded/finish', 'POST', { code, waba_id: ids.waba_id, phone_number_id: ids.phone_number_id });
+      setMsg({ type: 'success', text: r.data && r.data.pin ? `${r.message} Two-step PIN of this number: ${r.data.pin} (write it down).` : r.message });
+      onDone();
+    } catch (e) {
+      setMsg({ type: 'error', text: e.message });
+    } finally {
+      window.removeEventListener('message', onMessage);
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 dark:bg-emerald-950/20 dark:border-emerald-900 p-3 sm:p-4 space-y-2" data-wa-oneclick>
+      <div className="text-sm font-bold text-slate-900 dark:text-white">One-click setup</div>
+      <p className="text-xs text-slate-600 dark:text-slate-300">Log in with Facebook, pick or create your business, add your WhatsApp number and confirm it with the code WhatsApp sends. The CRM then sets up sending, ticks and replies by itself.</p>
+      {msg && <Notice type={msg.type}>{msg.text}</Notice>}
+      <button type="button" className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold text-white bg-[#1877F2] hover:bg-[#166FE5] disabled:opacity-60 cursor-pointer" onClick={start} disabled={busy} data-wa-connect-facebook>
+        {busy ? <Loader2 size={15} className="animate-spin" /> : <span className="font-black text-base leading-none">f</span>} {connected ? 'Connect another number with Facebook' : 'Connect with Facebook'}
+      </button>
+      <p className="text-[10px] text-slate-500">Use a number that is not on the normal WhatsApp app. Meta bills the messages to your own business; add a card in WhatsApp Manager.</p>
+    </div>
+  );
+}
+
 function Setup({ onChanged }) {
   const [s, setS] = useState(null);
   const [f, setF] = useState({ phone_number_id: '', waba_id: '', access_token: '', app_id: '', app_secret: '' });
@@ -707,6 +779,9 @@ function Setup({ onChanged }) {
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState(null);
   const [rates, setRates] = useState(null);
+  const [es, setEs] = useState(null);
+  const [manual, setManual] = useState(false);
+  useEffect(() => { api.wa('/embedded').then((r) => setEs(r.data)).catch(() => setEs({ available: false })); }, []);
   const load = useCallback(() => api.wa('/settings').then((r) => { setS(r.data); setF((x) => ({ ...x, phone_number_id: r.data.phone_number_id, waba_id: r.data.waba_id, app_id: r.data.app_id })); setRates(r.data.rates); }).catch((e) => setMsg({ type: 'error', text: e.message })), []);
   useEffect(() => { load(); }, [load]);
   const connect = async () => {
@@ -737,6 +812,10 @@ function Setup({ onChanged }) {
           <div><h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2"><MessageCircle size={16} className="text-emerald-600" /> Connect your WhatsApp Business number</h3><p className="text-xs text-slate-500 mt-0.5">Official WhatsApp Cloud API from Meta. Messages go from your own number; Meta bills your own account.</p></div>
           {s.connected_at ? <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Connected · {s.display_phone} · {s.verified_name}</span> : <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200">Not connected</span>}
         </div>
+        {es?.available && <ConnectWithFacebook es={es} connected={Boolean(s.connected_at)} onDone={() => { load(); onChanged(); }} />}
+        {es?.available && s.via !== 'embedded' && !manual ? (
+          <button type="button" className="text-xs font-semibold text-slate-500 underline cursor-pointer" onClick={() => setManual(true)} data-wa-manual-toggle>Connect by hand instead (your own Meta app)</button>
+        ) : (es?.available && s.via === 'embedded' && !manual) ? null : (<>
         <ol className="list-decimal pl-5 space-y-1 text-xs text-slate-600 dark:text-slate-300">{steps.map((x) => <li key={x}>{x}</li>)}</ol>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <div><label className={label}>Phone number ID</label><input className={input} value={f.phone_number_id} onChange={(e) => setF({ ...f, phone_number_id: e.target.value })} placeholder="e.g. 109876543210987" aria-label="Phone number ID" /></div>
@@ -748,17 +827,22 @@ function Setup({ onChanged }) {
         {msg && <Notice type={msg.type}>{msg.text}</Notice>}
         <div className="flex flex-wrap gap-2">
           <button className={primary} onClick={connect} disabled={busy !== ''}>{busy === 'save' ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />} Save & check connection</button>
-          {(s.connected_at || s.has_token) && <button className={`${secondary} text-rose-600`} onClick={disconnect} disabled={busy !== ''} data-wa-disconnect>{busy === 'disconnect' ? <Loader2 size={14} className="animate-spin" /> : <X size={14} />} Disconnect number</button>}
         </div>
+        </>)}
+        {(s.connected_at || s.has_token) && <div><button className={`${secondary} text-rose-600`} onClick={disconnect} disabled={busy !== ''} data-wa-disconnect>{busy === 'disconnect' ? <Loader2 size={14} className="animate-spin" /> : <X size={14} />} Disconnect number</button></div>}
       </div>
 
+      {(!es?.available || manual || s.via === 'embedded' || (s.connected_at && s.via !== 'embedded')) && (
       <div className={`${card} p-4 sm:p-5 space-y-2`}>
         <h3 className="text-sm font-bold text-slate-900 dark:text-white">Webhook (delivery ticks and buyers' replies)</h3>
-        <p className="text-xs text-slate-500">In your Meta app → WhatsApp → Configuration, paste these two values, press “Verify and save”, then subscribe to the <b>messages</b> field.</p>
+        {s.via === 'embedded' && s.webhook_auto ? <Notice type="success">Set up by itself with one-click setup. Nothing to paste.</Notice> : <p className="text-xs text-slate-500">In your Meta app → WhatsApp → Configuration, paste these two values, press “Verify and save”, then subscribe to the <b>messages</b> field.</p>}
+        {!(s.via === 'embedded' && s.webhook_auto) && (<>
         <label className={label}>Callback URL</label><CopyField value={s.webhook_url} name="Callback URL" />
         <label className={label}>Verify token</label><CopyField value={s.verify_token} name="Verify token" />
+        </>)}
         <p className="text-[11px] text-slate-500">{s.webhook_seen_at ? <span className="text-emerald-700 font-semibold">Last update from WhatsApp: {fmt(s.webhook_seen_at)}</span> : 'No update from WhatsApp yet.'}</p>
       </div>
+      )}
 
       {rates && (
         <div className={`${card} p-4 sm:p-5 space-y-2`} data-wa-rates>

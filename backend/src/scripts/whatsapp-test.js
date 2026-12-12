@@ -7,18 +7,30 @@ process.env.MONGODB_URI = '';
 process.env.ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'SuperAdm1n!';
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'whatsapp_test_secret';
 process.env.WA_SEND_DELAY_MS = '5';
+delete process.env.META_APP_ID; delete process.env.META_APP_SECRET; delete process.env.WA_APP_ID; delete process.env.WA_APP_SECRET; delete process.env.WA_ES_CONFIG_ID;
 
 const http = require('http');
 const crypto = require('crypto');
 
 // ---------- fake Meta Graph API ----------
-const meta = { sent: [], templates: [], uploads: 0, deleted: [] };
+const meta = { sent: [], templates: [], uploads: 0, deleted: [], subscribed: [], registered: [] };
 const fake = http.createServer((req, res) => {
   let body = '';
   req.on('data', (c) => { body += c; });
   req.on('end', () => {
     const url = new URL(req.url, 'http://x');
     const send = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+    // One-click setup: code -> business token (no login header; app id + secret in the link)
+    if (req.method === 'GET' && url.pathname === '/oauth/access_token') {
+      if (url.searchParams.get('client_secret') !== 'TP_SECRET' || url.searchParams.get('code') !== 'GOOD_CODE') return send(400, { error: { message: 'Invalid verification code format.', code: 100 } });
+      return send(200, { access_token: 'BIZ_TOKEN', token_type: 'bearer' });
+    }
+    if (req.headers.authorization === 'Bearer BIZ_TOKEN') {
+      if (req.method === 'POST' && url.pathname === '/888/register') { meta.registered.push(JSON.parse(body)); return send(200, { success: true }); }
+      if (req.method === 'GET' && url.pathname === '/888') return send(200, { display_phone_number: '+971 4 555 0000', verified_name: 'Gulf Buyer Co', quality_rating: 'GREEN', messaging_limit_tier: 'TIER_1K', id: '888' });
+      if (req.method === 'POST' && url.pathname === '/999/subscribed_apps') { meta.subscribed.push(JSON.parse(body)); return send(200, { success: true }); }
+      return send(404, { error: { message: `fake: no route ${req.method} ${url.pathname}` } });
+    }
     if (req.headers.authorization !== 'Bearer GOOD_TOKEN' && req.headers.authorization !== 'OAuth GOOD_TOKEN') return send(401, { error: { message: 'Invalid OAuth access token.', code: 190 } });
     if (req.method === 'GET' && url.pathname === '/111') return send(200, { display_phone_number: '+91 98765 43210', verified_name: 'Nova Agro', quality_rating: 'GREEN', messaging_limit_tier: 'TIER_250', id: '111' });
     if (req.method === 'GET' && url.pathname === '/222/message_templates') return send(200, { data: meta.templates });
@@ -307,6 +319,35 @@ const u = Date.now();
 
   const dash30 = (await call('GET', '/whatsapp/dashboard?days=30', A.token)).data.data;
   rec('WA-33', 'Owner', 'Dashboard chart covers the days chosen (30)', '30 days', dash30.series.length, dash30.series.length === 30);
+
+  // ---------- 12. One-click setup (Embedded Signup) ----------
+  const esOff = (await call('GET', '/whatsapp/embedded', B.token)).data?.data || {};
+  const esOffFinish = await call('POST', '/whatsapp/embedded/finish', B.token, { code: 'GOOD_CODE', waba_id: '999', phone_number_id: '888' });
+  process.env.WA_APP_ID = '5555'; process.env.WA_APP_SECRET = 'TP_SECRET'; process.env.WA_ES_CONFIG_ID = 'CFG77';
+  await call('PATCH', `/admin/users/${B.id}/features`, SA, { whatsapp_marketing: true });
+  const esOn = (await call('GET', '/whatsapp/embedded', B.token)).data?.data || {};
+  rec('WA-34', 'Owner', 'One-click button stays hidden until the platform app is set up; then the app and configuration ids (never the secret) are given', 'off + 400 / on 5555 CFG77',
+    `${esOff.available} ${esOffFinish.status} / ${esOn.available} ${esOn.app_id} ${esOn.config_id} ${JSON.stringify(esOn).includes('TP_SECRET') ? 'LEAK' : 'ok'}`,
+    esOff.available === false && esOffFinish.status === 400 && esOn.available === true && esOn.app_id === '5555' && esOn.config_id === 'CFG77' && !JSON.stringify(esOn).includes('TP_SECRET'));
+  const badCode = await call('POST', '/whatsapp/embedded/finish', B.token, { code: 'OLD_CODE', waba_id: '999', phone_number_id: '888' });
+  const fin = await call('POST', '/whatsapp/embedded/finish', B.token, { code: 'GOOD_CODE', waba_id: '999', phone_number_id: '888' });
+  const bSet = dataStore.waRecords.find((r) => r.kind === 'settings' && r.owner_id === B.id);
+  const sub = meta.subscribed[0] || {};
+  rec('WA-35', 'Owner', 'Connect with Facebook: bad code refused; good code saves the number, registers it and points ticks/replies at this company\'s webhook', '400 / 200 +971 4 555 0000, registered, webhook set',
+    `${badCode.status} / ${fin.status} ${fin.data?.data?.display_phone} via=${fin.data?.data?.via} reg=${meta.registered.length} pin=${String(fin.data?.data?.pin || '').length} hook=${String(sub.override_callback_uri || '').includes(bSet.webhook_key)}`,
+    badCode.status === 400 && fin.status === 200 && fin.data.data.display_phone === '+971 4 555 0000' && fin.data.data.via === 'embedded' && meta.registered.length === 1 && /^\d{6}$/.test(meta.registered[0].pin) && fin.data.data.pin === meta.registered[0].pin
+      && sub.override_callback_uri && sub.override_callback_uri.includes(`/whatsapp/webhook/${bSet.webhook_key}`) && sub.verify_token === bSet.verify_token && !JSON.stringify(fin.data).includes('BIZ_TOKEN'));
+  const bStatus = (await call('GET', '/whatsapp/status', B.token)).data.data;
+  // Webhook of a one-click company is checked with the platform app's secret
+  const payloadB = { object: 'whatsapp_business_account', entry: [{ id: '999', changes: [{ field: 'messages', value: { messages: [{ from: '971501234000', id: 'wamid.es1', timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: 'Hi' } }] } }] }] };
+  const postB = (sig) => fetch(`${BASE}/whatsapp/webhook/${bSet.webhook_key}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': sig }, body: JSON.stringify(payloadB) }).then((r) => r.status);
+  const forgedB = await postB('sha256=forged');
+  const goodB = await postB(`sha256=${crypto.createHmac('sha256', 'TP_SECRET').update(JSON.stringify(payloadB)).digest('hex')}`);
+  await wait(80);
+  const bChats2 = (await call('GET', '/whatsapp/chats', B.token)).data.data || [];
+  rec('WA-36', 'Meta / Owner', 'After one-click setup the number is ready; updates signed with the platform secret are taken, forged ones refused', 'connected, 401, 200, 1 chat',
+    `${bStatus.connected} ${forgedB} ${goodB} chats=${bChats2.length}`, bStatus.connected === true && forgedB === 401 && goodB === 200 && bChats2.length === 1);
+  delete process.env.WA_APP_ID; delete process.env.WA_APP_SECRET; delete process.env.WA_ES_CONFIG_ID;
 
   server.close();
   fake.close();
