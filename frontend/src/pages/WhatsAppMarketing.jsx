@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   MessageCircle, Crown, Lock, Loader2, Send, LayoutTemplate, Settings, Bot, BarChart3, Megaphone, Plus, RefreshCw, Trash2,
   CheckCircle2, AlertCircle, Copy, Image as ImageIcon, X, Check, CheckCheck, Clock, Search, Tag, ExternalLink, Eye, EyeOff, Play, CalendarClock,
+  Pause, Ban, Upload, Filter, StickyNote, UserCheck,
 } from 'lucide-react';
 import { api } from '../services/api';
 
@@ -32,6 +33,51 @@ const STATUS_STYLE = {
   PAUSED: 'bg-slate-100 text-slate-600 border-slate-200', DISABLED: 'bg-slate-100 text-slate-600 border-slate-200',
   sent: 'bg-emerald-50 text-emerald-700 border-emerald-200', sending: 'bg-blue-50 text-blue-700 border-blue-200', scheduled: 'bg-violet-50 text-violet-700 border-violet-200',
   failed: 'bg-rose-50 text-rose-700 border-rose-200', draft: 'bg-slate-100 text-slate-600 border-slate-200', paused: 'bg-amber-50 text-amber-800 border-amber-200', waiting_limit: 'bg-amber-50 text-amber-800 border-amber-200',
+  cancelled: 'bg-slate-100 text-slate-500 border-slate-200',
+};
+
+/** A picture (JPG/PNG under 1 MB) -> uploaded media { id, url }. */
+const uploadPicture = (file) => new Promise((resolve, reject) => {
+  if (!file) return reject(new Error('Pick a picture'));
+  if (!/^image\/(jpeg|png)$/.test(file.type)) return reject(new Error('Use a JPG or PNG picture.'));
+  if (file.size > 1024 * 1024) return reject(new Error('The picture must be under 1 MB.'));
+  const rd = new FileReader();
+  rd.onload = () => api.wa('/media', 'POST', { data_url: rd.result }).then((r) => resolve(r.data)).catch(reject);
+  rd.onerror = () => reject(new Error('The picture could not be read'));
+  rd.readAsDataURL(file);
+});
+
+/**
+ * A CSV / Excel-saved-as-CSV file -> rows { number, name, company, country, product }.
+ * The first line may be a header (Phone / WhatsApp / Number, Name, Company, Country, Product); without one, column 1 is the number.
+ */
+const parseCsv = (text) => {
+  const lines = [];
+  let row = []; let cell = ''; let q = false;
+  const src = String(text || '').replace(/^\uFEFF/, '');
+  for (let i = 0; i < src.length; i += 1) {
+    const ch = src[i];
+    if (q) {
+      if (ch === '"' && src[i + 1] === '"') { cell += '"'; i += 1; } else if (ch === '"') q = false; else cell += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ',' || ch === ';' || ch === '\t') { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && src[i + 1] === '\n') i += 1; row.push(cell); lines.push(row); row = []; cell = ''; }
+    else cell += ch;
+  }
+  if (cell !== '' || row.length) { row.push(cell); lines.push(row); }
+  const clean = lines.map((r) => r.map((c) => c.trim())).filter((r) => r.some(Boolean));
+  if (!clean.length) return [];
+  const head = clean[0].map((h) => h.toLowerCase());
+  const find = (re) => head.findIndex((h) => re.test(h));
+  const hasHeader = head.some((h) => /phone|mobile|whats|number|name|company|country|product/.test(h)) && !/\d{6}/.test(clean[0].join(''));
+  const col = hasHeader
+    ? { number: find(/whats|phone|mobile|number|contact no/), name: find(/^(contact )?name|contact person|buyer/), company: find(/company|firm|business/), country: find(/country/), product: find(/product|item|commodity/) }
+    : { number: 0, name: 1, company: 2, country: 3, product: 4 };
+  if (col.number < 0) col.number = 0;
+  return clean.slice(hasHeader ? 1 : 0).map((r) => ({
+    number: r[col.number] || '', name: col.name >= 0 ? r[col.name] || '' : '', company: col.company >= 0 ? r[col.company] || '' : '',
+    country: col.country >= 0 ? r[col.country] || '' : '', product: col.product >= 0 ? r[col.product] || '' : '',
+  })).slice(0, 10000);
 };
 const Badge = ({ s }) => <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border uppercase ${STATUS_STYLE[s] || STATUS_STYLE.draft}`}>{String(s || '').replace('_', ' ').toLowerCase()}</span>;
 
@@ -221,6 +267,14 @@ function Templates({ templates, reload, setBanner }) {
     if (!window.confirm(`Delete the template "${t.name}"? It is also removed from WhatsApp.`)) return;
     try { await api.wa(`/templates/${t.id}`, 'DELETE'); reload(); } catch (e) { setMsg({ type: 'error', text: e.message }); }
   };
+  const addPicture = async (t, file) => {
+    setBusy(`pic-${t.id}`); setMsg(null);
+    try {
+      const m = await uploadPicture(file);
+      const r = await api.wa(`/templates/${t.id}/picture`, 'PUT', { media_id: m.id });
+      setMsg({ type: 'success', text: r.message }); reload();
+    } catch (e) { setMsg({ type: 'error', text: e.message }); } finally { setBusy(''); }
+  };
   if (editing) return <TemplateEditor onClose={() => setEditing(false)} onSaved={(text) => { setEditing(false); setBanner(text); reload(); }} />;
   return (
     <div className="space-y-3">
@@ -238,6 +292,12 @@ function Templates({ templates, reload, setBanner }) {
                 <Badge s={t.status} />
               </div>
               {t.rejected_reason && <Notice type="error">Rejected: {t.rejected_reason}</Notice>}
+              {t.header_type === 'image' && !t.header_media_id && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 dark:bg-amber-950/30 p-2 text-[11px] text-amber-900 dark:text-amber-200 space-y-1" data-wa-needs-picture>
+                  <div>This template has a picture title. Add the picture WhatsApp should send with it.</div>
+                  <label className={`${secondary} w-fit !py-1`}>{busy === `pic-${t.id}` ? <Loader2 size={12} className="animate-spin" /> : <ImageIcon size={12} />} Add picture<input type="file" accept="image/jpeg,image/png" className="hidden" onChange={(e) => addPicture(t, e.target.files?.[0])} /></label>
+                </div>
+              )}
               <PhonePreview t={{ ...t, header_url: t.header_media_id ? `${api.baseUrl}/whatsapp/media/${t.header_media_id}` : '' }} />
               <button className="text-[11px] font-bold text-rose-600 cursor-pointer flex items-center gap-1" onClick={() => del(t)}><Trash2 size={12} /> Delete</button>
             </div>
@@ -264,6 +324,9 @@ function NewBroadcast({ templates, onCreated }) {
   const [tags, setTags] = useState([]);
   const [picked, setPicked] = useState([]);
   const [numbers, setNumbers] = useState('');
+  const [filters, setFilters] = useState({ countries: [], stages: [], priorities: [] });
+  const [options, setOptions] = useState(null);
+  const [csv, setCsv] = useState({ name: '', rows: [], error: '' });
   const [when, setWhen] = useState('now');
   const [at, setAt] = useState('');
   const [preview, setPreview] = useState({ count: 0, skipped: 0, est_cost: 0, currency: 'USD' });
@@ -271,13 +334,33 @@ function NewBroadcast({ templates, onCreated }) {
   const [msg, setMsg] = useState(null);
 
   useEffect(() => { api.wa('/tags').then((r) => setTags(r.data || [])).catch(() => {}); }, []);
+  useEffect(() => { if (mode === 'filter' && !options) api.wa('/audience/options').then((r) => setOptions(r.data)).catch(() => setOptions({ countries: [], stages: [], priorities: [] })); }, [mode, options]);
+  const audience = () => ({ mode, tags: picked, numbers, ...(mode === 'filter' ? { filters } : {}), ...(mode === 'csv' ? { rows: csv.rows } : {}) });
+  const readCsv = (file) => {
+    if (!file) return;
+    if (file.size > 3 * 1024 * 1024) { setCsv({ name: file.name, rows: [], error: 'The file is larger than 3 MB.' }); return; }
+    const rd = new FileReader();
+    rd.onload = () => {
+      const rows = parseCsv(rd.result);
+      setCsv({ name: file.name, rows, error: rows.length ? '' : 'No rows found. Save the sheet as CSV with a column of WhatsApp numbers.' });
+    };
+    rd.readAsText(file);
+  };
+  const toggleIn = (key, value) => setFilters((f) => ({ ...f, [key]: f[key].includes(value) ? f[key].filter((x) => x !== value) : [...f[key], value] }));
+  const anyFilter = filters.countries.length + filters.stages.length + filters.priorities.length > 0;
   useEffect(() => { setVars(Array.from({ length: tpl?.variables || 0 }, (_, i) => vars[i] || (i === 0 ? { source: 'field', field: 'contact_name', fallback: 'Sir' } : { source: 'text', text: '' }))); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [tplId]);
   useEffect(() => {
-    const q = new URLSearchParams({ mode, category: tpl?.category || 'MARKETING', ...(mode === 'tags' ? { tags: picked.join(',') } : {}), ...(mode === 'custom' ? { numbers } : {}) });
-    if (mode === 'tags' && !picked.length) { setPreview((p) => ({ ...p, count: 0, skipped: 0, est_cost: 0 })); return undefined; }
-    const t = setTimeout(() => api.wa(`/audience/preview?${q}`).then((r) => setPreview(r.data)).catch(() => {}), 300);
+    const empty = (mode === 'tags' && !picked.length) || (mode === 'filter' && !anyFilter) || (mode === 'csv' && !csv.rows.length);
+    if (empty) { setPreview((p) => ({ ...p, count: 0, skipped: 0, est_cost: 0 })); return undefined; }
+    const category = tpl?.category || 'MARKETING';
+    // Lead filters and CSV rows go in the body (a CSV can be long); tags and pasted numbers in the link
+    const load = ['filter', 'csv'].includes(mode)
+      ? () => api.wa('/audience/preview', 'POST', { category, audience: audience() })
+      : () => api.wa(`/audience/preview?${new URLSearchParams({ mode, category, ...(mode === 'tags' ? { tags: picked.join(',') } : {}), ...(mode === 'custom' ? { numbers } : {}) })}`);
+    const t = setTimeout(() => load().then((r) => setPreview(r.data)).catch(() => {}), 300);
     return () => clearTimeout(t);
-  }, [mode, picked, numbers, tpl]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, picked, numbers, tpl, filters, csv.rows]);
 
   const sample = { contact_name: 'Ahmed', company_name: 'Al Noor Foods', country: 'UAE', product: 'Turmeric', sender_name: 'You' };
   const values = vars.map((v) => (v.source === 'field' ? sample[v.field] : v.text || '…'));
@@ -285,7 +368,7 @@ function NewBroadcast({ templates, onCreated }) {
   const submit = async () => {
     setBusy(true); setMsg(null);
     try {
-      const body = { name, template_id: tplId, variables: vars, audience: { mode, tags: picked, numbers }, ...(when === 'later' ? { scheduled_at: new Date(at).toISOString() } : { send_now: true }) };
+      const body = { name, template_id: tplId, variables: vars, audience: audience(), ...(when === 'later' ? { scheduled_at: new Date(at).toISOString() } : { send_now: true }) };
       if (!window.confirm(`${when === 'later' ? 'Schedule' : 'Send'} "${tpl.name}" to ${preview.count} numbers? Estimated cost ${money(preview.est_cost, preview.currency)}.`)) { setBusy(false); return; }
       const r = await api.wa('/campaigns', 'POST', body);
       onCreated(r.message);
@@ -319,8 +402,29 @@ function NewBroadcast({ templates, onCreated }) {
         <div className="space-y-2">
           <div className="text-xs font-bold text-slate-700 dark:text-slate-200">Send to</div>
           <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-lg text-[11px] font-semibold w-fit">
-            {[['tags', 'By tags'], ['all', 'All leads'], ['custom', 'Paste numbers']].map(([m, l]) => <button key={m} type="button" onClick={() => setMode(m)} className={`px-3 py-1 rounded-md cursor-pointer ${mode === m ? 'bg-white dark:bg-slate-700 shadow-xs' : 'text-slate-500'}`}>{l}</button>)}
+            {[['tags', 'By tags'], ['filter', 'Lead filters'], ['all', 'All leads'], ['csv', 'Upload CSV'], ['custom', 'Paste numbers']].map(([m, l]) => <button key={m} type="button" onClick={() => setMode(m)} className={`px-3 py-1 rounded-md cursor-pointer whitespace-nowrap ${mode === m ? 'bg-white dark:bg-slate-700 shadow-xs' : 'text-slate-500'}`} data-wa-mode={m}>{l}</button>)}
           </div>
+          {mode === 'filter' && (!options ? <div className="text-xs text-slate-400 flex items-center gap-1"><Loader2 size={12} className="animate-spin" /> Loading…</div> : (
+            <div className="space-y-2" data-wa-filters>
+              {[['countries', 'Country'], ['stages', 'Stage'], ['priorities', 'Priority']].map(([key, title]) => (
+                <div key={key}>
+                  <div className="text-[11px] font-semibold text-slate-500 mb-1">{title}</div>
+                  {options[key].length === 0 ? <div className="text-[11px] text-slate-400">None on your leads yet.</div> : (
+                    <div className="flex flex-wrap gap-1.5">{options[key].map((o) => { const on = filters[key].includes(o.value); return <button key={o.value} type="button" onClick={() => toggleIn(key, o.value)} className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer ${on ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white dark:bg-slate-800 text-slate-600 border-slate-200 dark:border-slate-700'}`}>{o.value === 'none' ? 'No priority' : o.value} <span className={on ? 'opacity-80' : 'text-slate-400'}>{o.with_whatsapp}</span></button>; })}</div>
+                  )}
+                </div>
+              ))}
+              <p className="text-[10px] text-slate-400"><Filter size={10} className="inline -mt-0.5" /> A lead must match every group you pick (for example UAE and Negotiation). Numbers show leads with WhatsApp.</p>
+            </div>
+          ))}
+          {mode === 'csv' && (
+            <div className="space-y-1.5" data-wa-csv>
+              <label className={`${secondary} w-fit`}><Upload size={13} /> {csv.name ? 'Choose another file' : 'Choose CSV file'}<input type="file" accept=".csv,text/csv,text/plain" className="hidden" onChange={(e) => { readCsv(e.target.files?.[0]); e.target.value = ''; }} /></label>
+              {csv.name && !csv.error && <div className="text-[11px] text-slate-600 dark:text-slate-300">{csv.name}: {csv.rows.length} rows read{csv.rows[0] ? ` · first: ${csv.rows[0].number}${csv.rows[0].name ? `, ${csv.rows[0].name}` : ''}` : ''}</div>}
+              {csv.error && <Notice type="error">{csv.error}</Notice>}
+              <p className="text-[10px] text-slate-400">Columns: WhatsApp number (with country code), and if you like Name, Company, Country, Product. They fill the variables. In Excel use File → Save As → CSV.</p>
+            </div>
+          )}
           {mode === 'tags' && (tags.length === 0 ? <Notice>No tags yet. Add tags to leads (e.g. turmeric-buyer, dubai) and they appear here.</Notice> : (
             <div className="flex flex-wrap gap-1.5">{tags.map((t) => { const on = picked.includes(t.tag); return <button key={t.tag} type="button" onClick={() => setPicked(on ? picked.filter((x) => x !== t.tag) : [...picked, t.tag])} className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer ${on ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white dark:bg-slate-800 text-slate-600 border-slate-200 dark:border-slate-700'}`}><Tag size={10} /> {t.tag} <span className={on ? 'opacity-80' : 'text-slate-400'}>{t.with_whatsapp}</span></button>; })}</div>
           ))}
@@ -362,8 +466,10 @@ function Broadcasts({ list, reload, onNew }) {
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0"><div className="flex items-center gap-2"><span className="text-sm font-bold text-slate-900 dark:text-white truncate">{c.name}</span><Badge s={c.status} /></div><div className="text-[11px] text-slate-500">Template {c.template_name} · {fmt(c.created_at)}{c.scheduled_at && c.status === 'scheduled' ? ` · sends ${fmt(c.scheduled_at)}` : ''}</div></div>
               <div className="flex flex-wrap gap-1.5">
-                {['draft', 'paused'].includes(c.status) && <button className={primary} onClick={() => act(() => api.wa(`/campaigns/${c.id}/send`, 'POST', {}))}><Play size={13} /> Send</button>}
-                {s.failed > 0 && c.status !== 'sending' && <button className={secondary} onClick={() => act(() => api.wa(`/campaigns/${c.id}/send`, 'POST', { retry_failed: true }))}><RefreshCw size={13} /> Retry {s.failed}</button>}
+                {['draft', 'paused'].includes(c.status) && <button className={primary} onClick={() => act(() => api.wa(`/campaigns/${c.id}/send`, 'POST', {}))}><Play size={13} /> {c.status === 'paused' ? `Send the rest (${s.pending})` : 'Send'}</button>}
+                {['sending', 'waiting_limit', 'scheduled'].includes(c.status) && <button className={secondary} onClick={() => act(() => api.wa(`/campaigns/${c.id}/pause`, 'POST'))} data-wa-pause><Pause size={13} /> Pause</button>}
+                {['sending', 'waiting_limit', 'scheduled', 'paused', 'draft'].includes(c.status) && s.pending > 0 && <button className={secondary} onClick={() => window.confirm(`Cancel this broadcast? The ${s.pending} numbers not reached yet will not get it.`) && act(() => api.wa(`/campaigns/${c.id}/cancel`, 'POST'))} data-wa-cancel><Ban size={13} /> Cancel</button>}
+                {s.failed > 0 && !['sending', 'cancelled'].includes(c.status) && <button className={secondary} onClick={() => act(() => api.wa(`/campaigns/${c.id}/send`, 'POST', { retry_failed: true }))}><RefreshCw size={13} /> Retry {s.failed}</button>}
                 <button className={secondary} onClick={() => toggle(c.id)}>Numbers</button>
                 {c.status !== 'sending' && <button className="p-2 text-rose-500 cursor-pointer" aria-label="Delete broadcast" onClick={() => window.confirm('Delete this broadcast and its log?') && act(() => api.wa(`/campaigns/${c.id}`, 'DELETE'))}><Trash2 size={14} /></button>}
               </div>
@@ -374,7 +480,7 @@ function Broadcasts({ list, reload, onNew }) {
               ))}
             </div>
             <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 mt-2 overflow-hidden flex">{bar(s.read, 'bg-sky-500')}{bar(s.delivered - s.read, 'bg-emerald-500')}{bar(s.sent - s.delivered, 'bg-emerald-300')}{bar(s.failed, 'bg-rose-400')}</div>
-            <div className="text-[11px] text-slate-500 mt-1">Estimated cost {money(s.cost || c.est_cost, c.currency)}{c.error ? <span className="text-amber-700"> · {c.error}</span> : ''}</div>
+            <div className="text-[11px] text-slate-500 mt-1">Estimated cost {money(s.cost || c.est_cost, c.currency)}{s.pending && c.status !== 'draft' ? ` · ${s.pending} not sent yet` : ''}{s.cancelled ? ` · ${s.cancelled} cancelled` : ''}{c.error ? <span className="text-amber-700"> · {c.error}</span> : ''}</div>
             {open === c.id && (
               <div className="mt-3 border-t border-slate-100 dark:border-slate-800 pt-2 max-h-64 overflow-y-auto">
                 {!detail ? <div className="text-xs text-slate-400 flex items-center gap-1"><Loader2 size={12} className="animate-spin" /> Loading…</div> : (
@@ -398,6 +504,10 @@ const Tick = ({ status }) => (status === 'read' ? <CheckCheck size={13} classNam
 
 function Chats({ templates }) {
   const [list, setList] = useState([]);
+  const [view, setView] = useState('all');
+  const [team, setTeam] = useState([]);
+  const [note, setNote] = useState('');
+  const [showNotes, setShowNotes] = useState(false);
   const [sel, setSel] = useState(null);
   const [thread, setThread] = useState(null);
   const [text, setText] = useState('');
@@ -408,7 +518,16 @@ function Chats({ templates }) {
   const endRef = useRef(null);
   const approved = templates.filter((t) => t.status === 'APPROVED');
 
-  const loadList = useCallback(() => api.wa('/chats').then((r) => setList(r.data || [])).catch(() => {}), []);
+  const loadList = useCallback(() => api.wa(`/chats?filter=${view}`).then((r) => setList(r.data || [])).catch(() => {}), [view]);
+  useEffect(() => { api.wa('/team').then((r) => setTeam(r.data || [])).catch(() => {}); }, []);
+  const assign = async (userId) => {
+    setMsg(null);
+    try { const r = await api.wa(`/chats/${sel}/assign`, 'PUT', { user_id: userId }); setMsg({ type: 'success', text: r.message }); loadThread(sel); loadList(); } catch (e) { setMsg({ type: 'error', text: e.message }); }
+  };
+  const addNote = async () => {
+    if (!note.trim()) return;
+    try { await api.wa(`/chats/${sel}/notes`, 'POST', { text: note }); setNote(''); loadThread(sel); } catch (e) { setMsg({ type: 'error', text: e.message }); }
+  };
   const loadThread = useCallback((id) => api.wa(`/chats/${id}`).then((r) => setThread(r.data)).catch(() => {}), []);
   useEffect(() => { loadList(); const t = setInterval(loadList, 10000); return () => clearInterval(t); }, [loadList]);
   useEffect(() => { if (!sel) return undefined; loadThread(sel); const t = setInterval(() => loadThread(sel), 8000); return () => clearInterval(t); }, [sel, loadThread]);
@@ -432,7 +551,12 @@ function Chats({ templates }) {
   return (
     <div className={`${card} overflow-hidden grid grid-cols-1 md:grid-cols-[300px_minmax(0,1fr)] h-[70vh] min-h-[420px]`} data-wa-chats>
       <div className={`border-r border-slate-100 dark:border-slate-800 flex flex-col min-h-0 ${sel ? 'hidden md:flex' : 'flex'}`}>
-        <div className="p-2 border-b border-slate-100 dark:border-slate-800"><div className="relative"><Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" /><input className={`${input} pl-8`} placeholder="Search chats" value={q} onChange={(e) => setQ(e.target.value)} /></div></div>
+        <div className="p-2 border-b border-slate-100 dark:border-slate-800 space-y-1.5">
+          <div className="relative"><Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" /><input className={`${input} pl-8`} placeholder="Search chats" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+          <div className="flex bg-slate-100 dark:bg-slate-800 p-0.5 rounded-md text-[10px] font-semibold" data-wa-chat-view>
+            {[['all', 'All'], ['mine', 'Mine'], ['unassigned', 'Not taken']].map(([v, l]) => <button key={v} type="button" onClick={() => setView(v)} className={`flex-1 px-2 py-1 rounded cursor-pointer ${view === v ? 'bg-white dark:bg-slate-700 shadow-xs text-slate-900 dark:text-white' : 'text-slate-500'}`}>{l}</button>)}
+          </div>
+        </div>
         <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
           {shown.length === 0 && <div className="p-4 text-xs text-slate-400">No chats yet. Replies from buyers appear here.</div>}
           {shown.map((c) => (
@@ -441,7 +565,11 @@ function Chats({ templates }) {
               <span className="min-w-0 flex-1">
                 <span className="flex justify-between gap-1"><span className="text-xs font-bold truncate text-slate-800 dark:text-slate-100">{c.name || `+${c.wa_id}`}</span><span className="text-[10px] text-slate-400 shrink-0">{fmt(c.last_at).split(',')[0]}</span></span>
                 <span className="flex justify-between gap-1"><span className="text-[11px] text-slate-500 truncate">{c.last_text}</span>{c.unread ? <span className="px-1.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold shrink-0">{c.unread}</span> : null}</span>
-                {c.opted_out && <span className="text-[10px] text-rose-600 font-semibold">opted out</span>}
+                <span className="flex flex-wrap gap-1.5 text-[10px]">
+                  {c.assigned_name ? <span className="text-violet-700 font-semibold">{c.assigned_name}</span> : <span className="text-slate-400">not taken</span>}
+                  {c.notes_count ? <span className="text-slate-500">{c.notes_count} note{c.notes_count === 1 ? '' : 's'}</span> : null}
+                  {c.opted_out && <span className="text-rose-600 font-semibold">opted out</span>}
+                </span>
               </span>
             </button>
           ))}
@@ -454,13 +582,37 @@ function Chats({ templates }) {
               <div className="min-w-0"><button className="md:hidden text-[11px] text-emerald-700 font-bold mr-2 cursor-pointer" onClick={() => setSel(null)}>← Chats</button><span className="text-sm font-bold text-slate-900 dark:text-white">{thread.contact.name || `+${thread.contact.wa_id}`}</span><span className="text-[11px] text-slate-500 ml-2">+{thread.contact.wa_id}</span></div>
               <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${thread.contact.window_open ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}>{thread.contact.window_open ? 'Can reply freely (24h)' : 'Template only'}</span>
             </div>
+            <div className="px-4 py-1.5 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2 text-[11px]" data-wa-chat-tools>
+              {thread.contact.lead && <span className="text-slate-500">Lead: <b className="text-slate-700 dark:text-slate-200">{thread.contact.lead.company}</b>{thread.contact.lead.country ? ` · ${thread.contact.lead.country}` : ''}{thread.contact.lead.stage ? ` · ${thread.contact.lead.stage}` : ''}</span>}
+              <span className="flex items-center gap-1 ml-auto">
+                <UserCheck size={12} className="text-violet-600" />
+                {thread.can_assign ? (
+                  <select className={`${input} !py-1 w-auto`} value={thread.contact.assigned_to || ''} onChange={(e) => assign(e.target.value)} aria-label="Chat handled by">
+                    <option value="">Nobody (open for all)</option>
+                    {team.map((m) => <option key={m.id} value={m.id}>{m.name}{m.owner ? ' (you)' : ''}</option>)}
+                  </select>
+                ) : thread.contact.assigned_to ? (
+                  <><span className="text-violet-700 font-semibold">{thread.contact.assigned_name}</span>{team.length > 0 && <button type="button" className="text-slate-500 underline cursor-pointer" onClick={() => assign('')}>give back</button>}</>
+                ) : (
+                  <button type="button" className="font-bold text-emerald-700 cursor-pointer" onClick={() => assign('me')}>Take this chat</button>
+                )}
+              </span>
+              <button type="button" className="flex items-center gap-1 font-semibold text-slate-600 dark:text-slate-300 cursor-pointer" onClick={() => setShowNotes((v) => !v)} data-wa-notes-toggle><StickyNote size={12} /> Notes{(thread.contact.notes || []).length ? ` (${thread.contact.notes.length})` : ''}</button>
+            </div>
+            {showNotes && (
+              <div className="px-4 py-2 border-b border-slate-100 dark:border-slate-800 bg-amber-50/60 dark:bg-amber-950/20 space-y-1.5 max-h-48 overflow-y-auto" data-wa-notes>
+                <div className="text-[10px] text-slate-500">Only your team sees notes, never the buyer.</div>
+                {(thread.contact.notes || []).map((n) => <div key={n.id} className="text-[12px] text-slate-700 dark:text-slate-200"><span className="font-semibold">{n.by_name || 'Someone'}</span> <span className="text-[10px] text-slate-400">{fmt(n.at)}</span><div className="whitespace-pre-line">{n.text}</div></div>)}
+                <div className="flex gap-1.5"><input className={input} value={note} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addNote(); } }} placeholder="Add a note for the team" aria-label="Note" /><button className={secondary} disabled={!note.trim()} onClick={addNote}>Add</button></div>
+              </div>
+            )}
             <div className="flex-1 overflow-y-auto p-4 space-y-2 bg-[#efeae2] dark:bg-slate-950" data-wa-thread>
               {thread.messages.map((m) => (
                 <div key={m.id} className={`flex ${m.direction === 'out' ? 'justify-end' : 'justify-start'}`}>
                   <div className={`max-w-[80%] rounded-lg px-3 py-1.5 shadow-sm text-[13px] whitespace-pre-line break-words ${m.direction === 'out' ? 'bg-[#d9fdd3] dark:bg-emerald-900/60' : 'bg-white dark:bg-slate-800'}`}>
                     {m.template_name && <div className="text-[10px] text-emerald-700 font-semibold">Template · {m.template_name}</div>}
                     {m.text}
-                    <div className="flex items-center justify-end gap-1 text-[10px] text-slate-400 mt-0.5">{fmt(m.created_at).split(', ')[1]}{m.direction === 'out' && <Tick status={m.status} />}</div>
+                    <div className="flex items-center justify-end gap-1 text-[10px] text-slate-400 mt-0.5">{m.sent_by ? <span>{m.sent_by} ·</span> : null}{fmt(m.created_at).split(', ')[1]}{m.direction === 'out' && <Tick status={m.status} />}</div>
                     {m.error && <div className="text-[10px] text-rose-600">{m.error}</div>}
                   </div>
                 </div>
@@ -644,11 +796,13 @@ export default function WhatsAppMarketing() {
   const loadTemplates = useCallback(() => api.wa('/templates').then((r) => setTemplates(r.data || [])).catch(() => {}), []);
   const loadCampaigns = useCallback(() => api.wa('/campaigns').then((r) => setCampaigns(r.data || [])).catch(() => {}), []);
   useEffect(() => { loadStatus(); }, [loadStatus]);
+  const inboxOnly = Boolean(status?.inbox_only);
   useEffect(() => {
+    if (inboxOnly) { loadTemplates(); setTab('chats'); return; }
     if (!status?.enabled) return;
     loadTemplates(); loadCampaigns();
     setTab((t) => t || (status.connected ? 'dashboard' : 'setup'));
-  }, [status?.enabled, status?.connected, loadTemplates, loadCampaigns]);
+  }, [status?.enabled, status?.connected, inboxOnly, loadTemplates, loadCampaigns]);
   const sending = campaigns.some((c) => c.status === 'sending');
   useEffect(() => { if (!sending) return undefined; const t = setInterval(loadCampaigns, 3000); return () => clearInterval(t); }, [sending, loadCampaigns]);
   useEffect(() => { if (!banner) return undefined; const t = setTimeout(() => setBanner(null), 7000); return () => clearTimeout(t); }, [banner]);
@@ -667,13 +821,15 @@ export default function WhatsAppMarketing() {
     <div className="w-full space-y-5 pb-12">
       <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 bg-white dark:bg-slate-900 p-5 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-card">
         <div>
-          <div className="flex items-center gap-2.5 flex-wrap"><h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">WhatsApp Marketing</h1><span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200"><Crown size={12} /> Premium</span></div>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">Approved templates with pictures and buttons, broadcasts to tagged buyers, delivery and read ticks, chats and auto replies, on the official WhatsApp Business API.</p>
+          <div className="flex items-center gap-2.5 flex-wrap"><h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">{inboxOnly ? 'WhatsApp Chats' : 'WhatsApp Marketing'}</h1><span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200"><Crown size={12} /> Premium</span></div>
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">{inboxOnly ? 'Answer buyers on the company WhatsApp number. Take a chat so others know you are on it; add notes for the team.' : 'Approved templates with pictures and buttons, broadcasts to tagged buyers, delivery and read ticks, chats and auto replies, on the official WhatsApp Business API.'}</p>
         </div>
-        {status?.enabled && <span className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${status.connected ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-600 border-slate-200'}`}>{status.connected ? `Number ${status.display_phone}` : 'Number not connected'}</span>}
+        {(status?.enabled || inboxOnly) && <span className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${status.connected ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-600 border-slate-200'}`}>{status.connected ? `Number ${status.display_phone}` : 'Number not connected'}</span>}
       </div>
 
-      {!status ? <div className={`${card} p-5 text-xs text-slate-400 flex items-center gap-2`}><Loader2 size={14} className="animate-spin" /> Checking…</div> : !status.enabled ? (
+      {!status ? <div className={`${card} p-5 text-xs text-slate-400 flex items-center gap-2`}><Loader2 size={14} className="animate-spin" /> Checking…</div> : inboxOnly ? (
+        status.connected ? <Chats templates={templates} /> : <Notice type="warn">The company WhatsApp number is not connected yet. Ask your company owner.</Notice>
+      ) : !status.enabled ? (
         <div className={`${card} text-center py-12 px-4`} data-wa-locked>
           <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600"><Lock size={24} /></div>
           <h2 className="mt-4 text-lg font-bold text-slate-900 dark:text-white">WhatsApp Marketing is a premium feature</h2>

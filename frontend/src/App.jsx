@@ -130,7 +130,7 @@ function AppContent() {
         if (tab === 'mydays') return Boolean(perms.view_mydays);
         if (tab === 'followup') return Boolean(perms.view_followup);
         if (tab === 'email') return false; // owner-only premium feature
-        if (tab === 'whatsapp') return false; // owner-only premium feature
+        if (tab === 'whatsapp') return perms.whatsapp_inbox === true; // staff the owner gave WhatsApp chats
         if (tab === 'aicalls') return false; // owner-only premium feature
         if (tab === 'social') return perms.social_media === true; // staff the owner gave access
         if (tab === 'quotes') return perms.quotations === true;
@@ -333,7 +333,7 @@ function AppContent() {
       case 'social':
         return isOwner || profile?.permissions?.social_media === true ? <SocialMedia /> : <Analytics />;
       case 'whatsapp':
-        return isOwner ? <WhatsAppMarketing onNavigateToLeads={() => setActiveTab('leads')} /> : <Analytics />;
+        return isOwner || profile?.permissions?.whatsapp_inbox === true ? <WhatsAppMarketing onNavigateToLeads={() => setActiveTab('leads')} /> : <Analytics />;
       case 'email':
         return isOwner ? <EmailMarketing onNavigateToLeads={() => setActiveTab('leads')} /> : <Analytics />;
       case 'review':

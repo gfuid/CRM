@@ -15,6 +15,27 @@
  */
 export const RELEASES = [
   {
+    id: 'whatsapp-team-inbox-csv-filters',
+    date: '2026-12-12',
+    roles: ['owner', 'staff'],
+    tab: 'whatsapp',
+    cta: 'Open WhatsApp',
+    title: 'WhatsApp: team inbox, CSV lists, lead filters, pause and cancel',
+    summary: 'WhatsApp Marketing is easier to run with your team and safer to send.',
+    points: {
+      owner: [
+        'Team inbox: tick “WhatsApp chats” on a staff member. They answer buyers on your number; you give each chat to a person and everyone adds notes.',
+        'New broadcast → “Upload CSV”: number, name, company, country and product from the sheet fill the variables.',
+        'New broadcast → “Lead filters”: pick countries, stages and priorities, with how many leads have WhatsApp.',
+        'Pause or cancel a broadcast while it is sending. “Send the rest” goes on later.',
+        'A picture template synced from WhatsApp now asks for its picture first. A broadcast cut off by a server restart goes on by itself.',
+      ],
+      staff: [
+        'If your owner gives you “WhatsApp chats”, answer buyers in WhatsApp Chats. Take a chat so others know you are on it, and add notes for the team.',
+      ],
+    },
+  },
+  {
     id: 'google-tasks-in-calendar',
     date: '2026-12-11',
     roles: ['owner', 'staff'],

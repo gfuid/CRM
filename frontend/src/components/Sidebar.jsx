@@ -79,7 +79,7 @@ export default function Sidebar({ activeTab, setActiveTab, companyName, taskBadg
     { id: 'quotes', label: 'Quotations', icon: FileText, visible: isOwner || userPerms.quotations === true },
     { id: 'review', label: isStaff ? 'My Performance' : 'Team Review', icon: ClipboardCheck },
     { id: 'email', label: 'Email Marketing', icon: Mail, visible: isOwner, pro: true },
-    { id: 'whatsapp', label: 'WhatsApp Marketing', icon: MessageCircle, visible: isOwner, pro: true },
+    { id: 'whatsapp', label: isOwner ? 'WhatsApp Marketing' : 'WhatsApp Chats', icon: MessageCircle, visible: isOwner || userPerms.whatsapp_inbox === true, pro: true },
     { id: 'aicalls', label: 'AI Calling', icon: PhoneCall, visible: isOwner, pro: true },
     { id: 'social', label: 'Social Media', icon: Share2, visible: isOwner || userPerms.social_media === true, pro: true },
     { id: 'support', label: 'Help & Support', icon: LifeBuoy },

@@ -13,6 +13,7 @@ const config = require('../config/env');
 const { dataStore, generateId, dbSync } = require('../repositories/dataStore');
 const { isSuperAdmin, isOwnerUser } = require('../utils/access');
 const { isLeadInUserScope } = require('../utils/tenantScope');
+const { ownerOf } = require('../utils/usage');
 const mailer = require('../services/mailer.service');
 const graph = require('../services/whatsappGraph.service');
 
@@ -56,6 +57,23 @@ const featureOn = (user) => {
 const requireFeature = (req, res, next) => {
   if (!isOwnerUser(req.user)) return res.status(403).json({ success: false, code: 'OWNER_ONLY', message: 'Only the company owner can use WhatsApp Marketing.' });
   if (!featureOn(req.user)) return res.status(403).json({ success: false, code: 'FEATURE_DISABLED', message: 'WhatsApp Marketing is a premium feature. Ask the platform admin to switch it on for your company.' });
+  req.wa = { owner: req.user.id, isOwner: true, me: req.user };
+  return next();
+};
+
+/** Staff the owner gave "WhatsApp chats" (permissions.whatsapp_inbox) answer buyers in the shared inbox. */
+const staffInbox = (user) => {
+  const fresh = dataStore.users.find((u) => u.id === user.id) || user;
+  return Boolean(fresh.permissions && fresh.permissions.whatsapp_inbox === true && fresh.is_active !== false);
+};
+const companyOwner = (user) => (isOwnerUser(user) ? (dataStore.users.find((u) => u.id === user.id) || user) : ownerOf(user));
+/** The chat inbox: the owner, or staff with WhatsApp chats access (the company must have the feature). */
+const requireInbox = (req, res, next) => {
+  if (isOwnerUser(req.user)) return requireFeature(req, res, next);
+  const owner = companyOwner(req.user);
+  if (!owner || !featureOn(owner)) return res.status(403).json({ success: false, code: 'FEATURE_DISABLED', message: 'WhatsApp Marketing is not switched on for your company.' });
+  if (!staffInbox(req.user)) return res.status(403).json({ success: false, code: 'NO_PERMISSION', message: 'Your company owner has not given you access to WhatsApp chats.' });
+  req.wa = { owner: owner.id, isOwner: false, me: req.user };
   return next();
 };
 
@@ -126,10 +144,13 @@ const ensureSettings = (owner) => {
 
 const getStatus = async (req, res) => {
   const owner = isOwnerUser(req.user);
-  const s = owner ? settingsOf(req.user.id) : null;
+  const co = owner ? null : companyOwner(req.user);
+  const inbox = !owner && Boolean(co) && featureOn(co) && staffInbox(req.user);
+  const s = owner ? settingsOf(req.user.id) : inbox ? settingsOf(co.id) : null;
   return ApiResponse.success(res, {
     is_owner: owner,
     enabled: owner && featureOn(req.user),
+    inbox_only: inbox, // staff with WhatsApp chats access: only the Chats tab
     connected: ready(s),
     display_phone: s ? s.display_phone || '' : '',
   });
@@ -270,7 +291,26 @@ const fromMeta = (owner, m, existing = {}) => {
   };
 };
 
-const listTemplates = async (req, res) => ApiResponse.success(res, recs(req.user.id, 'template').sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at))));
+const listTemplates = async (req, res) => {
+  const list = recs(req.wa.owner, 'template').sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
+  // Staff in the inbox only need the approved ones to send
+  return ApiResponse.success(res, req.wa.isOwner ? list : list.filter((t) => t.status === 'APPROVED'));
+};
+
+/** PUT /templates/:id/picture { media_id }: the picture to send with a picture-title template (e.g. one synced from Meta). */
+const setTemplatePicture = async (req, res) => {
+  const t = recs(req.user.id, 'template').find((x) => x.id === req.params.id);
+  if (!t) return ApiResponse.error(res, 'Template not found', 404);
+  if (t.header_type !== 'image') return ApiResponse.error(res, 'This template has no picture title', 400);
+  const media = recs(req.user.id, 'media').find((m) => m.id === str(req.body && req.body.media_id, 60));
+  if (!media) return ApiResponse.error(res, 'Upload the picture first', 400);
+  t.header_media_id = media.id;
+  t.updated_at = nowIso();
+  save(t);
+  return ApiResponse.success(res, t, 'Picture saved. Broadcasts with this template now send it.');
+};
+const needsPicture = (tpl) => tpl && tpl.header_type === 'image' && !tpl.header_media_id;
+const PICTURE_MSG = (tpl) => `The template "${tpl.name}" has a picture title. Add the picture in Templates first (WhatsApp needs it with every message).`;
 
 const syncTemplates = async (req, res) => {
   const s = settingsOf(req.user.id);
@@ -351,25 +391,52 @@ const deleteTemplate = async (req, res) => {
 /* ------------------------------------------------------------------ */
 
 const ownerLeads = (user) => dataStore.leads.filter((l) => isLeadInUserScope(l, user));
+// Country names may carry a flag emoji ("🇦🇪 UAE"); keep only the name
+const cleanCountry = (v) => String(v || '').replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, '').trim();
+const leadStage = (l) => String(l.stage || l.status || '').trim();
+const leadPriority = (l) => (/^Priority [1-4]$/.test(String(l.priority || '')) ? l.priority : '');
+const listOf = (v) => (Array.isArray(v) ? v : String(v || '').split(',')).map((x) => String(x).trim()).filter(Boolean);
+const MAX_ROWS = 10000;
 const leadNumber = (l) => digits(l.whatsapp || (Array.isArray(l.contacts) && l.contacts[0] && l.contacts[0].phone) || l.phone);
 const optedOut = (owner) => new Set(recs(owner, 'contact').filter((c) => c.opted_out).map((c) => c.wa_id));
 
 const buildAudience = (user, audience = {}) => {
-  const mode = ['tags', 'custom'].includes(audience.mode) ? audience.mode : 'all';
+  const mode = ['tags', 'custom', 'filter', 'csv'].includes(audience.mode) ? audience.mode : 'all';
   const out = optedOut(user.id);
   let picked = [];
-  if (mode === 'custom') {
+  if (mode === 'csv') {
+    // Rows from an uploaded CSV / Excel sheet: number + optional name, company, country, product (fill the variables)
+    picked = (Array.isArray(audience.rows) ? audience.rows : []).slice(0, MAX_ROWS).map((r) => ({
+      to: digits(r && r.number), name: str(String((r && r.name) || ''), 100), company: str(String((r && r.company) || ''), 120),
+      country: cleanCountry(str(String((r && r.country) || ''), 60)), product: str(String((r && r.product) || ''), 120), lead_id: null,
+    }));
+  } else if (mode === 'custom') {
     const raw = Array.isArray(audience.numbers) ? audience.numbers : String(audience.numbers || '').split(/[,;\n\r\t]+/); // spaces inside a number are fine
-    picked = raw.map((n) => ({ to: digits(n), name: '', company: '', country: '', product: '', lead_id: null }));
+    picked = raw.slice(0, MAX_ROWS).map((n) => ({ to: digits(n), name: '', company: '', country: '', product: '', lead_id: null }));
   } else {
-    const wanted = (Array.isArray(audience.tags) ? audience.tags : String(audience.tags || '').split(',')).map((t) => String(t).trim().toLowerCase()).filter(Boolean);
+    const wanted = listOf(audience.tags).map((t) => t.toLowerCase());
+    // "filter": every chosen group must match (a lead in any of the picked countries AND any of the picked stages …)
+    const f = audience.filters || {};
+    const countries = listOf(f.countries).map((x) => x.toLowerCase());
+    const stages = listOf(f.stages).map((x) => x.toLowerCase());
+    const priorities = listOf(f.priorities);
+    const fTags = listOf(f.tags).map((x) => x.toLowerCase());
+    const match = (l) => {
+      if (mode === 'all') return true;
+      if (mode === 'tags') return Array.isArray(l.tags) && l.tags.some((t) => wanted.includes(String(t).toLowerCase()));
+      if (countries.length && !countries.includes(cleanCountry(l.country).toLowerCase())) return false;
+      if (stages.length && !stages.includes(leadStage(l).toLowerCase())) return false;
+      if (priorities.length && !priorities.includes(leadPriority(l) || 'none')) return false;
+      if (fTags.length && !(Array.isArray(l.tags) && l.tags.some((t) => fTags.includes(String(t).toLowerCase())))) return false;
+      return countries.length + stages.length + priorities.length + fTags.length > 0;
+    };
     picked = ownerLeads(user)
-      .filter((l) => mode === 'all' || (Array.isArray(l.tags) && l.tags.some((t) => wanted.includes(String(t).toLowerCase()))))
+      .filter(match)
       .map((l) => ({
         to: leadNumber(l),
         name: l.contact_person || (l.contacts && l.contacts[0] && l.contacts[0].name) || '',
         company: l.company_name || l.name || '',
-        country: String(l.country || '').replace(/[\uD83C-􏰀-\uDFFF]+/g, '').trim(),
+        country: cleanCountry(l.country),
         product: l.product || (Array.isArray(l.products) ? l.products.join(', ') : ''),
         lead_id: l.id,
       }));
@@ -382,7 +449,23 @@ const buildAudience = (user, audience = {}) => {
     seen.add(r.to);
     recipients.push({ ...r, status: 'pending', error: '', wamid: '' });
   }
-  return { mode, tags: audience.tags || [], recipients, skipped };
+  return { mode, tags: audience.tags || [], filters: mode === 'filter' ? audience.filters || {} : undefined, recipients, skipped };
+};
+
+/** GET /audience/options: countries, stages and priorities on the company's leads, with how many can get WhatsApp. */
+const audienceOptions = async (req, res) => {
+  const out = optedOut(req.user.id);
+  const groups = { countries: new Map(), stages: new Map(), priorities: new Map() };
+  const add = (map, key) => { if (!key) return; const k = key.toLowerCase(); const cur = map.get(k) || { value: key, with_whatsapp: 0 }; cur.with_whatsapp += 1; map.set(k, cur); };
+  for (const l of ownerLeads(req.user)) {
+    const n = leadNumber(l);
+    if (n.length < 8 || out.has(n)) continue;
+    add(groups.countries, cleanCountry(l.country));
+    add(groups.stages, leadStage(l));
+    add(groups.priorities, leadPriority(l) || 'none');
+  }
+  const sorted = (m) => [...m.values()].sort((a, b) => b.with_whatsapp - a.with_whatsapp || a.value.localeCompare(b.value));
+  return ApiResponse.success(res, { countries: sorted(groups.countries), stages: sorted(groups.stages), priorities: sorted(groups.priorities).sort((a, b) => a.value.localeCompare(b.value)) });
 };
 
 /** Tags on the company's leads, with how many of those leads have a WhatsApp number. */
@@ -405,9 +488,12 @@ const listTags = async (req, res) => {
 };
 
 const previewAudience = async (req, res) => {
-  const built = buildAudience(req.user, { mode: req.query.mode, tags: req.query.tags ? String(req.query.tags).split(',') : [], numbers: req.query.numbers || '' });
+  // GET with a query (tags, pasted numbers) or POST with a body (CSV rows, filters)
+  const b = req.method === 'POST' ? (req.body || {}) : null;
+  const built = b ? buildAudience(req.user, b.audience || {}) : buildAudience(req.user, { mode: req.query.mode, tags: req.query.tags ? String(req.query.tags).split(',') : [], numbers: req.query.numbers || '' });
+  const category = (b ? b.category : req.query.category) || 'marketing';
   const rates = ratesOf(settingsOf(req.user.id));
-  const cost = built.recipients.reduce((s, r) => s + costFor(rates, r.to, req.query.category || 'marketing'), 0);
+  const cost = built.recipients.reduce((s, r) => s + costFor(rates, r.to, category), 0);
   return ApiResponse.success(res, { count: built.recipients.length, skipped: built.skipped, est_cost: Math.round(cost * 100) / 100, currency: rates.currency, sample: built.recipients.slice(0, 6).map((r) => ({ to: r.to, company: r.company })) });
 };
 
@@ -438,15 +524,17 @@ const touchContact = (owner, waId, patch) => {
   const id = `wac_${owner}_${waId}`;
   const c = all().find((x) => x.id === id) || { id, kind: 'contact', owner_id: owner, wa_id: waId, name: '', unread: 0, opted_out: false, created_at: nowIso() };
   if (!c.lead_id) {
-    const lead = dataStore.leads.find((l) => l.owner_id === owner && (leadNumber(l) === waId || (l.extra_whatsapp || []).some((n) => digits(n) === waId)));
+    // Any lead of this company (owner_id, company_id or made by its staff), not only ones with owner_id set
+    const ownerUser = dataStore.users.find((u) => u.id === owner) || { id: owner, persona: 'owner' };
+    const lead = dataStore.leads.find((l) => (leadNumber(l) === waId || (l.extra_whatsapp || []).some((n) => digits(n) === waId)) && (l.owner_id === owner || isLeadInUserScope(l, ownerUser)));
     if (lead) { c.lead_id = lead.id; c.name = c.name || lead.company_name || lead.name || ''; }
   }
   Object.assign(c, patch);
   return save(c);
 };
 
-const logOut = (owner, { to, text, type, template, wamid, status, error, campaignId, category, cost }) => {
-  const msg = save({ id: generateId('wamsg'), kind: 'message', owner_id: owner, wa_id: to, direction: 'out', type, text, template_name: template || '', wamid: wamid || '', status, error: error || '', campaign_id: campaignId || '', category: category || '', cost: cost || 0, created_at: nowIso(), status_at: nowIso() });
+const logOut = (owner, { to, text, type, template, wamid, status, error, campaignId, category, cost, by }) => {
+  const msg = save({ id: generateId('wamsg'), kind: 'message', owner_id: owner, wa_id: to, direction: 'out', type, text, template_name: template || '', wamid: wamid || '', status, error: error || '', campaign_id: campaignId || '', category: category || '', cost: cost || 0, sent_by: by || '', created_at: nowIso(), status_at: nowIso() });
   touchContact(owner, to, { last_out_at: nowIso(), last_text: text.slice(0, 120), last_at: nowIso() });
   return msg;
 };
@@ -456,6 +544,10 @@ const sentLast24h = (owner) => {
   return new Set(recs(owner, 'message').filter((m) => m.direction === 'out' && m.type === 'template' && m.status !== 'failed' && Date.parse(m.created_at) >= since).map((m) => m.wa_id)).size;
 };
 
+// Broadcasts sending in this server process. A broadcast saved as "sending" but not in here was cut off by a
+// restart; the scheduler picks it up again.
+const running = new Set();
+
 const runCampaign = async (c, owner) => {
   const s = settingsOf(owner);
   const tpl = recs(owner, 'template').find((t) => t.id === c.template_id);
@@ -463,9 +555,12 @@ const runCampaign = async (c, owner) => {
   const rates = ratesOf(s);
   const limit = tierLimit(s);
   let since = 0;
+  // New chats started in the last 24 hours: counted once, then +1 per number this broadcast reaches
+  const reached = new Set(recs(owner, 'message').filter((m) => m.direction === 'out' && m.type === 'template' && m.status !== 'failed' && Date.parse(m.created_at) >= Date.now() - DAY).map((m) => m.wa_id));
   for (const r of c.recipients) {
+    if (c.status !== 'sending') { save(c); return; } // paused or cancelled by the owner
     if (r.status !== 'pending') continue;
-    if (sentLast24h(owner) >= limit) {
+    if (!reached.has(r.to) && reached.size >= limit) {
       c.status = 'waiting_limit';
       c.resume_at = new Date(Date.now() + 3600 * 1000).toISOString();
       c.error = `WhatsApp allows this number ${limit} new chats in 24 hours. The rest continue by themselves later.`;
@@ -480,6 +575,7 @@ const runCampaign = async (c, owner) => {
       r.status = 'sent';
       r.sent_at = nowIso();
       r.cost = cost;
+      reached.add(r.to);
       logOut(owner, { to: r.to, text, type: 'template', template: tpl.name, wamid: r.wamid, status: 'sent', campaignId: c.id, category: tpl.category, cost });
     } catch (err) {
       r.status = 'failed';
@@ -490,7 +586,8 @@ const runCampaign = async (c, owner) => {
     if (since % 10 === 0) save(c);
     await sleep(Number(process.env.WA_SEND_DELAY_MS || 120));
   }
-  c.status = c.recipients.some((r) => r.status === 'sent') ? 'sent' : 'failed';
+  if (c.status !== 'sending') { save(c); return; }
+  c.status = c.recipients.some((r) => ['sent', 'delivered', 'read'].includes(r.status)) ? 'sent' : 'failed';
   c.finished_at = nowIso();
   c.resume_at = null;
   save(c);
@@ -501,7 +598,7 @@ const counts = (c) => {
   const read = by('read');
   const delivered = by('delivered') + read;
   const sent = by('sent') + delivered;
-  return { total: c.recipients.length, sent, delivered, read, failed: by('failed'), pending: by('pending'), replied: c.recipients.filter((r) => r.replied_at).length, cost: Math.round(c.recipients.reduce((s, r) => s + (r.cost || 0), 0) * 10000) / 10000 };
+  return { total: c.recipients.length, sent, delivered, read, failed: by('failed'), pending: by('pending'), cancelled: by('cancelled'), replied: c.recipients.filter((r) => r.replied_at).length, cost: Math.round(c.recipients.reduce((s, r) => s + (r.cost || 0), 0) * 10000) / 10000 };
 };
 const summarize = (c) => { const { recipients, ...rest } = c; return { ...rest, stats: counts(c) }; };
 
@@ -511,13 +608,18 @@ const launch = (c, owner) => {
   const tpl = recs(owner, 'template').find((t) => t.id === c.template_id);
   if (!tpl) return { status: 400, message: 'The template of this broadcast was deleted' };
   if (tpl.status !== 'APPROVED') return { status: 400, message: `The template "${tpl.name}" is not approved by WhatsApp yet (${tpl.status.toLowerCase()})` };
-  if (c.status === 'sending') return { status: 409, message: 'This broadcast is already sending' };
+  if (needsPicture(tpl)) return { status: 400, message: PICTURE_MSG(tpl) };
+  if (running.has(c.id)) return { status: 409, message: 'This broadcast is already sending' };
+  if (c.status === 'cancelled') return { status: 400, message: 'This broadcast was cancelled' };
   if (!c.recipients.some((r) => r.status === 'pending')) return { status: 400, message: 'Nobody left to send to' };
   c.status = 'sending';
   c.started_at = c.started_at || nowIso();
   c.error = '';
   save(c);
-  runCampaign(c, owner).catch((err) => { c.status = 'failed'; c.error = String(err.message || err).slice(0, 200); save(c); });
+  running.add(c.id);
+  runCampaign(c, owner)
+    .catch((err) => { c.status = 'failed'; c.error = String(err.message || err).slice(0, 200); save(c); })
+    .finally(() => running.delete(c.id));
   return { ok: true };
 };
 
@@ -525,6 +627,7 @@ const createCampaign = async (req, res) => {
   const b = req.body || {};
   const tpl = recs(req.user.id, 'template').find((t) => t.id === b.template_id);
   if (!tpl) return ApiResponse.error(res, 'Pick a template', 400);
+  if (needsPicture(tpl)) return ApiResponse.error(res, PICTURE_MSG(tpl), 400);
   const built = buildAudience(req.user, b.audience || {});
   if (!built.recipients.length) return ApiResponse.error(res, 'No WhatsApp numbers in this audience. Add numbers (with country code) to the leads, or paste them.', 400);
   const variables = Array.from({ length: tpl.variables || 0 }, (_, i) => {
@@ -541,7 +644,7 @@ const createCampaign = async (req, res) => {
   const c = save({
     id: generateId('wab'), kind: 'campaign', owner_id: req.user.id,
     name: str(b.name, 120) || tpl.name, template_id: tpl.id, template_name: tpl.name, category: tpl.category,
-    audience: { mode: built.mode, tags: built.tags }, variables, recipients: built.recipients,
+    audience: { mode: built.mode, tags: built.tags, ...(built.filters ? { filters: built.filters } : {}) }, variables, recipients: built.recipients,
     est_cost: Math.round(built.recipients.reduce((s, r) => s + costFor(rates, r.to, tpl.category), 0) * 100) / 100, currency: rates.currency,
     status: at ? 'scheduled' : 'draft', scheduled_at: at, created_at: nowIso(), created_by: req.user.name || '',
   });
@@ -560,16 +663,47 @@ const getCampaign = async (req, res) => {
 const sendCampaign = async (req, res) => {
   const c = recs(req.user.id, 'campaign').find((x) => x.id === req.params.id);
   if (!c) return ApiResponse.error(res, 'Broadcast not found', 404);
+  // Check first, so a refused retry never changes the failed numbers
+  if (running.has(c.id)) return ApiResponse.error(res, 'This broadcast is already sending', 409);
+  if (c.status === 'cancelled') return ApiResponse.error(res, 'This broadcast was cancelled', 400);
+  const before = c.recipients.map((r) => [r.status, r.error]);
   if (req.body && req.body.retry_failed) c.recipients.forEach((r) => { if (r.status === 'failed') { r.status = 'pending'; r.error = ''; } });
   const r = launch(c, req.user.id);
+  if (!r.ok) c.recipients.forEach((x, i) => { [x.status, x.error] = before[i]; });
   return r.ok ? ApiResponse.success(res, summarize(c), 'Sending') : ApiResponse.error(res, r.message, r.status);
 };
 const deleteCampaign = async (req, res) => {
   const c = recs(req.user.id, 'campaign').find((x) => x.id === req.params.id);
   if (!c) return ApiResponse.error(res, 'Broadcast not found', 404);
-  if (c.status === 'sending') return ApiResponse.error(res, 'Wait until it has finished sending', 409);
+  if (running.has(c.id)) return ApiResponse.error(res, 'Pause or cancel it first, then delete it', 409);
   remove(c.id);
   return ApiResponse.success(res, { id: c.id }, 'Broadcast deleted');
+};
+
+/** POST /campaigns/:id/pause: stop after the message being sent now; "Send" goes on from there. */
+const pauseCampaign = async (req, res) => {
+  const c = recs(req.user.id, 'campaign').find((x) => x.id === req.params.id);
+  if (!c) return ApiResponse.error(res, 'Broadcast not found', 404);
+  if (!['sending', 'waiting_limit', 'scheduled'].includes(c.status)) return ApiResponse.error(res, 'Only a broadcast that is sending, waiting or scheduled can be paused', 400);
+  c.status = 'paused';
+  c.paused_at = nowIso();
+  c.resume_at = null;
+  save(c);
+  return ApiResponse.success(res, summarize(c), 'Paused. Press Send to go on with the rest.');
+};
+
+/** POST /campaigns/:id/cancel: the numbers not reached yet are never sent. */
+const cancelCampaign = async (req, res) => {
+  const c = recs(req.user.id, 'campaign').find((x) => x.id === req.params.id);
+  if (!c) return ApiResponse.error(res, 'Broadcast not found', 404);
+  if (['sent', 'failed', 'cancelled'].includes(c.status)) return ApiResponse.error(res, 'This broadcast has already finished', 400);
+  c.status = 'cancelled';
+  c.cancelled_at = nowIso();
+  c.resume_at = null;
+  let n = 0;
+  c.recipients.forEach((r) => { if (r.status === 'pending') { r.status = 'cancelled'; n += 1; } });
+  save(c);
+  return ApiResponse.success(res, summarize(c), `Cancelled. ${n} number${n === 1 ? '' : 's'} will not get it.`);
 };
 
 /* ------------------------------------------------------------------ */
@@ -578,21 +712,67 @@ const deleteCampaign = async (req, res) => {
 
 const windowOpen = (c) => Boolean(c && c.last_in_at && Date.now() - Date.parse(c.last_in_at) < DAY);
 
+// Staff see chats given to them and chats nobody has taken yet; the owner sees every chat
+const canSeeChat = (req, c) => req.wa.isOwner || !c.assigned_to || c.assigned_to === req.wa.me.id;
+const chatOf = (req) => all().find((x) => x.id === `wac_${req.wa.owner}_${digits(req.params.waId)}`);
+const nameOf = (id) => ((dataStore.users.find((u) => u.id === id) || {}).name || '');
+
+/** People who can answer WhatsApp chats: the owner and staff with WhatsApp chats access. */
+const inboxTeam = (owner) => {
+  const o = dataStore.users.find((u) => u.id === owner);
+  const staff = dataStore.users.filter((u) => u.id !== owner && u.is_active !== false && staffInbox(u) && (ownerOf(u) || {}).id === owner);
+  return [...(o ? [{ id: o.id, name: o.name || 'Owner', owner: true }] : []), ...staff.map((u) => ({ id: u.id, name: u.name || u.email, owner: false }))];
+};
+const listTeam = async (req, res) => ApiResponse.success(res, inboxTeam(req.wa.owner));
+
 const listChats = async (req, res) => {
-  const list = recs(req.user.id, 'contact').filter((c) => c.last_at)
+  const filter = String(req.query.filter || 'all');
+  const list = recs(req.wa.owner, 'contact').filter((c) => c.last_at && canSeeChat(req, c))
+    .filter((c) => (filter === 'mine' ? c.assigned_to === req.wa.me.id : filter === 'unassigned' ? !c.assigned_to : true))
     .sort((a, b) => String(b.last_at).localeCompare(String(a.last_at)))
     .slice(0, 300)
-    .map((c) => ({ ...c, window_open: windowOpen(c), window_ends_at: c.last_in_at ? new Date(Date.parse(c.last_in_at) + DAY).toISOString() : null }));
+    .map((c) => ({ ...c, notes: undefined, notes_count: (c.notes || []).length, assigned_name: c.assigned_to ? nameOf(c.assigned_to) : '', window_open: windowOpen(c), window_ends_at: c.last_in_at ? new Date(Date.parse(c.last_in_at) + DAY).toISOString() : null }));
   return ApiResponse.success(res, list);
 };
 
 const getChat = async (req, res) => {
   const waId = digits(req.params.waId);
-  const c = all().find((x) => x.id === `wac_${req.user.id}_${waId}`);
-  if (!c) return ApiResponse.error(res, 'Chat not found', 404);
+  const c = chatOf(req);
+  if (!c || !canSeeChat(req, c)) return ApiResponse.error(res, 'Chat not found', 404);
   if (c.unread) { c.unread = 0; save(c); }
-  const messages = recs(req.user.id, 'message').filter((m) => m.wa_id === waId).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))).slice(-300);
-  return ApiResponse.success(res, { contact: { ...c, window_open: windowOpen(c) }, messages });
+  const messages = recs(req.wa.owner, 'message').filter((m) => m.wa_id === waId).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))).slice(-300);
+  const lead = c.lead_id ? dataStore.leads.find((l) => l.id === c.lead_id) : null;
+  return ApiResponse.success(res, {
+    contact: { ...c, window_open: windowOpen(c), assigned_name: c.assigned_to ? nameOf(c.assigned_to) : '', lead: lead ? { id: lead.id, company: lead.company_name || lead.name || '', country: cleanCountry(lead.country), stage: leadStage(lead) } : null },
+    messages,
+    can_assign: req.wa.isOwner,
+  });
+};
+
+/** PUT /chats/:waId/assign { user_id } ('' = nobody). Staff may only take a chat for themselves or give theirs back. */
+const assignChat = async (req, res) => {
+  const c = chatOf(req);
+  if (!c || !canSeeChat(req, c)) return ApiResponse.error(res, 'Chat not found', 404);
+  let to = str(String((req.body && req.body.user_id) || ''), 80);
+  if (to === 'me') to = req.wa.me.id; // "Take this chat"
+  if (!req.wa.isOwner && to && to !== req.wa.me.id) return ApiResponse.error(res, 'Only the owner can give a chat to someone else', 403);
+  if (to && !inboxTeam(req.wa.owner).some((u) => u.id === to)) return ApiResponse.error(res, 'This person does not have WhatsApp chats access', 400);
+  c.assigned_to = to || null;
+  c.assigned_at = to ? nowIso() : null;
+  save(c);
+  return ApiResponse.success(res, { ...c, assigned_name: to ? nameOf(to) : '' }, to ? `Chat given to ${nameOf(to)}` : 'Chat is open for anyone again');
+};
+
+/** POST /chats/:waId/notes { text }: an internal note on the chat (the buyer never sees it). */
+const addNote = async (req, res) => {
+  const c = chatOf(req);
+  if (!c || !canSeeChat(req, c)) return ApiResponse.error(res, 'Chat not found', 404);
+  const text = str(req.body && req.body.text, 1000);
+  if (!text) return ApiResponse.error(res, 'Write the note', 400);
+  const note = { id: generateId('wan'), text, by_id: req.wa.me.id, by_name: req.wa.me.name || '', at: nowIso() };
+  c.notes = [...(c.notes || []), note].slice(-100);
+  save(c);
+  return ApiResponse.success(res, note, 'Note added', 201);
 };
 
 const sendText = async (owner, to, text) => {
@@ -603,20 +783,24 @@ const sendText = async (owner, to, text) => {
 
 const replyInChat = async (req, res) => {
   const waId = digits(req.params.waId);
-  const s = settingsOf(req.user.id);
+  const owner = req.wa.owner;
+  const s = settingsOf(owner);
   if (!ready(s)) return ApiResponse.error(res, 'Connect your WhatsApp number first', 400);
-  const c = all().find((x) => x.id === `wac_${req.user.id}_${waId}`);
+  const c = all().find((x) => x.id === `wac_${owner}_${waId}`);
+  if (!req.wa.isOwner && (!c || !canSeeChat(req, c))) return ApiResponse.error(res, 'Chat not found', 404);
+  const by = req.wa.me.name || '';
   const b = req.body || {};
   if (b.template_id) {
-    const tpl = recs(req.user.id, 'template').find((t) => t.id === b.template_id && t.status === 'APPROVED');
+    const tpl = recs(owner, 'template').find((t) => t.id === b.template_id && t.status === 'APPROVED');
     if (!tpl) return ApiResponse.error(res, 'Pick an approved template', 400);
+    if (needsPicture(tpl)) return ApiResponse.error(res, PICTURE_MSG(tpl), 400);
     const lead = c && c.lead_id ? dataStore.leads.find((l) => l.id === c.lead_id) : null;
     const r = { to: waId, name: lead ? lead.contact_person || '' : (c && c.name) || '', company: lead ? lead.company_name || '' : '', country: lead ? lead.country || '' : '', product: lead ? lead.product || '' : '' };
     const vars = (b.variables || []).map((v) => (v && v.source === 'field' ? v : { source: 'text', text: str(v && v.text, 200) }));
     const text = renderText(tpl, vars, r, req.user.name || '');
     try {
       const resp = await graph.sendMessage(s.phone_number_id, token(s), { to: waId, ...templatePayload(tpl, vars, r, req.user.name || '') });
-      const msg = logOut(req.user.id, { to: waId, text, type: 'template', template: tpl.name, wamid: resp.messages && resp.messages[0] && resp.messages[0].id, status: 'sent', category: tpl.category, cost: costFor(ratesOf(s), waId, tpl.category) });
+      const msg = logOut(owner, { to: waId, text, type: 'template', template: tpl.name, wamid: resp.messages && resp.messages[0] && resp.messages[0].id, status: 'sent', category: tpl.category, cost: costFor(ratesOf(s), waId, tpl.category), by });
       return ApiResponse.success(res, msg, 'Template sent');
     } catch (err) {
       return ApiResponse.error(res, err.message, 400);
@@ -626,8 +810,10 @@ const replyInChat = async (req, res) => {
   if (!text) return ApiResponse.error(res, 'Write a message', 400);
   if (!windowOpen(c)) return ApiResponse.error(res, 'More than 24 hours since this buyer last wrote. WhatsApp only allows an approved template now.', 400);
   try {
-    const wamid = await sendText(req.user.id, waId, text);
-    const msg = logOut(req.user.id, { to: waId, text, type: 'text', wamid, status: 'sent' });
+    const wamid = await sendText(owner, waId, text);
+    const msg = logOut(owner, { to: waId, text, type: 'text', wamid, status: 'sent', by });
+    // Answering an open chat takes it, so two people do not reply to the same buyer
+    if (c && !c.assigned_to && !req.wa.isOwner) { c.assigned_to = req.wa.me.id; c.assigned_at = nowIso(); save(c); }
     return ApiResponse.success(res, msg, 'Sent');
   } catch (err) {
     return ApiResponse.error(res, err.message, 400);
@@ -794,7 +980,7 @@ const getDashboard = async (req, res) => {
   const failed = ok('failed');
   const cost = out.reduce((a, m) => a + (m.cost || 0), 0);
   const series = {};
-  for (let i = 13; i >= 0; i -= 1) series[new Date(Date.now() - i * DAY).toISOString().slice(0, 10)] = { sent: 0, read: 0, replies: 0 };
+  for (let i = days - 1; i >= 0; i -= 1) series[new Date(Date.now() - i * DAY).toISOString().slice(0, 10)] = { sent: 0, read: 0, replies: 0 };
   msgs.forEach((m) => {
     const d = series[String(m.created_at).slice(0, 10)];
     if (!d) return;
@@ -827,7 +1013,8 @@ const runScheduled = async (now = Date.now()) => {
   ticking = true;
   let started = 0;
   try {
-    const due = all().filter((r) => r.kind === 'campaign' && ((r.status === 'scheduled' && Date.parse(r.scheduled_at) <= now) || (r.status === 'waiting_limit' && (!r.resume_at || Date.parse(r.resume_at) <= now))));
+    const due = all().filter((r) => r.kind === 'campaign' && ((r.status === 'scheduled' && Date.parse(r.scheduled_at) <= now) || (r.status === 'waiting_limit' && (!r.resume_at || Date.parse(r.resume_at) <= now))
+      || (r.status === 'sending' && !running.has(r.id)))); // cut off by a server restart: go on with the rest
     for (const c of due) {
       const owner = dataStore.users.find((u) => u.id === c.owner_id);
       if (!owner || !featureOn(owner)) { c.status = 'failed'; c.error = 'Not sent: WhatsApp Marketing is switched off for this company.'; save(c); continue; }
@@ -852,6 +1039,7 @@ const startWhatsAppScheduler = () => {
 module.exports = {
   requireFeature, getStatus, getSettings, saveSettings, saveRates, disconnect,
   uploadMedia, getMedia,
+  requireInbox, listTeam, assignChat, addNote, setTemplatePicture, audienceOptions, pauseCampaign, cancelCampaign,
   listTemplates, syncTemplates, createTemplate, deleteTemplate,
   listTags, previewAudience, createCampaign, listCampaigns, getCampaign, sendCampaign, deleteCampaign,
   listChats, getChat, replyInChat,

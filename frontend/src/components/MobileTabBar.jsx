@@ -51,7 +51,7 @@ export default function MobileTabBar({
     { id: 'review', label: isOwner ? 'Team Review' : 'My Performance', icon: ClipboardCheck, desc: 'Tasks, follow-ups and remarks per person' },
     { id: 'shipping', label: 'Shipping & Costing', icon: Ship, desc: 'Cost sheets, quotations and shipment tasks' },
     { id: 'email', label: 'Email Marketing', icon: Mail, desc: 'Premium: campaigns to tagged leads', visible: isOwner },
-    { id: 'whatsapp', label: 'WhatsApp Marketing', icon: MessageCircle, desc: 'Premium: templates, broadcasts and chats', visible: isOwner },
+    { id: 'whatsapp', label: isOwner ? 'WhatsApp Marketing' : 'WhatsApp Chats', icon: MessageCircle, desc: isOwner ? 'Premium: templates, broadcasts and chats' : 'Answer buyers on the company WhatsApp', visible: isOwner || userPerms.whatsapp_inbox === true },
     { id: 'aicalls', label: 'AI Calling', icon: PhoneCall, desc: 'Premium: AI sales calls to buyers', visible: isOwner },
     { id: 'quotes', label: 'Quotations', icon: FileText, desc: 'Quotations and proforma invoices as PDF', visible: isOwner || userPerms.quotations === true },
     { id: 'social', label: 'Social Media', icon: Share2, desc: 'Premium: plan and schedule Facebook / Instagram posts', visible: isOwner || userPerms.social_media === true },

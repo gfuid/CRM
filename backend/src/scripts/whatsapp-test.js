@@ -194,6 +194,120 @@ const u = Date.now();
   rec('WA-22', 'Owner', 'A keyword rule without keywords is refused; deleting a template removes it from WhatsApp too', '400 / 200 deleted', `${ruleBad.status} / ${del.status} ${meta.deleted.join(',')}`, ruleBad.status === 400 && del.status === 200 && meta.deleted.includes('turmeric_offer'));
   rec('WA-23', 'Server', 'Cost estimate uses the country rate (India row) or the default', 'India 0.0107, UAE 0.05', `${wa.costFor({ default: { marketing: 0.05, utility: 0.01 }, countries: [{ prefix: '91', marketing: 0.0107, utility: 0.0014 }] }, '919876543210')} ${wa.costFor({ default: { marketing: 0.05 }, countries: [] }, '971501112222')}`, wa.costFor({ default: { marketing: 0.05, utility: 0.01 }, countries: [{ prefix: '91', marketing: 0.0107, utility: 0.0014 }] }, '919876543210') === 0.0107);
 
+  // A fresh approved template for the checks below (the one above was deleted in WA-22)
+  meta.templates.push({ id: 'tplMeta8', name: 'rice_offer', language: 'en', category: 'MARKETING', status: 'APPROVED', components: [{ type: 'BODY', text: 'Hello {{1}}, fresh {{2}} is ready.' }] });
+  const tid2 = ((await call('POST', '/whatsapp/templates/sync', A.token)).data.data.find((x) => x.name === 'rice_offer') || {}).id;
+  // ---------- 7. Shared inbox for staff ----------
+  const stUser = dataStore.users.find((x) => x.email === `wst${u}@t.com`);
+  const noPerm = await call('GET', '/whatsapp/chats', ST);
+  await call('PATCH', `/admin/users/${stUser.id}`, A.token, { permissions: { whatsapp_inbox: true } });
+  const stStatus = (await call('GET', '/whatsapp/status', ST)).data.data;
+  const stChats = await call('GET', '/whatsapp/chats', ST);
+  const stTpls = (await call('GET', '/whatsapp/templates', ST)).data.data || [];
+  const stSettings = await call('GET', '/whatsapp/settings', ST);
+  const stCamps = await call('GET', '/whatsapp/campaigns', ST);
+  rec('WA-24', 'Staff', 'Without access staff are refused; with "WhatsApp chats" they get the inbox and approved templates only, never setup or broadcasts', '403 / inbox_only, chats 200 / 403 403',
+    `${noPerm.status} / ${stStatus.inbox_only} ${stChats.status} ${stChats.data?.data?.length} tpls=${stTpls.length} / ${stSettings.status} ${stCamps.status}`,
+    noPerm.status === 403 && stStatus.inbox_only === true && stStatus.connected === true && stChats.status === 200 && stChats.data.data.length >= 1 && stTpls.every((x) => x.status === 'APPROVED') && stSettings.status === 403 && stCamps.status === 403);
+
+  // Owner gives Ahmed's chat to himself: staff no longer see it; then to the staff member: they see it again
+  const toOwner = await call('PUT', '/whatsapp/chats/971501112222/assign', A.token, { user_id: A.id });
+  const hidden = await call('GET', '/whatsapp/chats/971501112222', ST);
+  const toStaff = await call('PUT', '/whatsapp/chats/971501112222/assign', A.token, { user_id: stUser.id });
+  const shown = await call('GET', '/whatsapp/chats/971501112222', ST);
+  const steal = await call('PUT', '/whatsapp/chats/971501112222/assign', ST, { user_id: A.id });
+  const note = await call('POST', '/whatsapp/chats/971501112222/notes', ST, { text: 'Wants 2 containers in March' });
+  const ownerView = (await call('GET', '/whatsapp/chats/971501112222', A.token)).data.data;
+  const team = (await call('GET', '/whatsapp/team', A.token)).data.data || [];
+  rec('WA-25', 'Owner / Staff', 'Owner gives a chat to a person; staff only see their own and open chats, cannot give chats away; notes are shared', '200 404 200 200 403 201, note seen, team 2',
+    `${toOwner.status} ${hidden.status} ${toStaff.status} ${shown.status} ${steal.status} ${note.status} notes=${(ownerView.contact.notes || []).length} team=${team.length} ${shown.data?.data?.contact?.assigned_name}`,
+    toOwner.status === 200 && hidden.status === 404 && toStaff.status === 200 && shown.status === 200 && steal.status === 403 && note.status === 201 && (ownerView.contact.notes || []).some((n) => n.text === 'Wants 2 containers in March' && n.by_id === stUser.id) && team.length === 2 && shown.data.data.contact.assigned_name === 'Staffer');
+
+  // A new buyer writes; staff answers the open chat and so takes it
+  await hook({ contacts: [{ wa_id: '919000000001', profile: { name: 'Ramesh' } }], messages: [{ from: '919000000001', id: 'wamid.in9', timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: 'Need rice price' } }] });
+  const stReply = await call('POST', '/whatsapp/chats/919000000001', ST, { text: 'Hello Ramesh, sending the price list.' });
+  const taken = dataStore.waRecords.find((r) => r.id === `wac_${A.id}_919000000001`);
+  rec('WA-26', 'Staff', 'Staff reply to an open chat goes out from the company number, shows who sent it and takes the chat', '200, sent_by Staffer, assigned',
+    `${stReply.status} ${stReply.data?.data?.sent_by} ${taken?.assigned_to === stUser.id}`, stReply.status === 200 && stReply.data.data.sent_by === 'Staffer' && taken.assigned_to === stUser.id && taken.owner_id === A.id);
+
+  // ---------- 8. Lead filters and CSV ----------
+  const opts = (await call('GET', '/whatsapp/audience/options', A.token)).data.data;
+  const byCountry = (await call('POST', '/whatsapp/audience/preview', A.token, { audience: { mode: 'filter', filters: { countries: ['UAE'] } } })).data.data;
+  const byStage = (await call('POST', '/whatsapp/audience/preview', A.token, { audience: { mode: 'filter', filters: { stages: ['Lead Generation'], countries: ['India'] } } })).data.data;
+  const noFilter = (await call('POST', '/whatsapp/audience/preview', A.token, { audience: { mode: 'filter', filters: {} } })).data.data;
+  rec('WA-27', 'Owner', 'Lead filters: countries/stages with WhatsApp counts; UAE = 1 buyer; stage AND India (no number) = 0; no filter picks nobody', 'UAE in list, 1, 0, 0',
+    `${opts.countries.map((c) => `${c.value}:${c.with_whatsapp}`).join(',')} | ${byCountry.count} ${byStage.count} ${noFilter.count}`,
+    opts.countries.some((c) => c.value === 'UAE' && c.with_whatsapp === 1) && opts.stages.length >= 1 && byCountry.count === 1 && byStage.count === 0 && noFilter.count === 0);
+
+  const rows = [
+    { number: '+971 50 222 3333', name: 'Fatima', company: 'Gulf Spices', country: '🇦🇪 UAE', product: 'Cumin' },
+    { number: '971502223333', name: 'Duplicate' },
+    { number: '12', name: 'Too short' },
+    { number: '+84 90 123 4567', name: 'Nguyen', company: 'Saigon Feed' },
+  ];
+  const csvPrev = (await call('POST', '/whatsapp/audience/preview', A.token, { audience: { mode: 'csv', rows } })).data.data;
+  const sentBefore = meta.sent.length;
+  const csvCamp = await call('POST', '/whatsapp/campaigns', A.token, { name: 'CSV', template_id: tid2, audience: { mode: 'csv', rows }, send_now: true, variables: [{ source: 'field', field: 'contact_name', fallback: 'Sir' }, { source: 'field', field: 'product', fallback: 'spices' }] });
+  for (let i = 0; i < 40 && dataStore.waRecords.some((r) => r.kind === 'campaign' && r.status === 'sending'); i++) await wait(50);
+  const fat = meta.sent.slice(sentBefore).find((m) => m.to === '971502223333') || {};
+  const fatParams = (((fat.template || {}).components || []).find((c) => c.type === 'body') || {}).parameters || [];
+  rec('WA-28', 'Owner', 'CSV upload: duplicates and bad numbers left out; each row fills the variables (name, product)', '2 numbers, 2 skipped, Fatima/Cumin',
+    `${csvPrev.count} ${csvPrev.skipped} ${csvCamp.status} ${fatParams.map((x) => x.text).join('/')}`, csvPrev.count === 2 && csvPrev.skipped === 2 && csvCamp.status === 201 && fatParams[0]?.text === 'Fatima' && fatParams[1]?.text === 'Cumin');
+
+  // ---------- 9. Pause, go on, cancel ----------
+  process.env.WA_SEND_DELAY_MS = '60';
+  const many = Array.from({ length: 12 }, (_, i) => `+97150300${String(i).padStart(4, '0')}`).join('\n');
+  const big = await call('POST', '/whatsapp/campaigns', A.token, { name: 'Big', template_id: tid2, audience: { mode: 'custom', numbers: many }, send_now: true, variables: [{ source: 'text', text: 'Sir' }, { source: 'text', text: 'rice' }] });
+  await wait(150);
+  const pause = await call('POST', `/whatsapp/campaigns/${big.data.data.id}/pause`, A.token);
+  await wait(200);
+  const paused = (await call('GET', `/whatsapp/campaigns/${big.data.data.id}`, A.token)).data.data;
+  process.env.WA_SEND_DELAY_MS = '5';
+  const resume = await call('POST', `/whatsapp/campaigns/${big.data.data.id}/send`, A.token, {});
+  for (let i = 0; i < 60 && dataStore.waRecords.some((r) => r.kind === 'campaign' && r.status === 'sending'); i++) await wait(50);
+  const done = (await call('GET', `/whatsapp/campaigns/${big.data.data.id}`, A.token)).data.data;
+  rec('WA-29', 'Owner', 'Pause stops a running broadcast part way; Send goes on with the rest only', `paused with pending, then all 12 sent`,
+    `${pause.status} ${paused.status} pending=${paused.stats.pending} / ${resume.status} ${done.status} sent=${done.stats.sent}`,
+    pause.status === 200 && paused.status === 'paused' && paused.stats.pending > 0 && paused.stats.pending < 12 && resume.status === 200 && done.status === 'sent' && done.stats.sent === 12);
+
+  const sched = await call('POST', '/whatsapp/campaigns', A.token, { name: 'Later', template_id: tid2, audience: { mode: 'custom', numbers: '+971 50 444 0001, +971 50 444 0002' }, scheduled_at: new Date(Date.now() + 3600e3).toISOString(), variables: [{ source: 'text', text: 'Sir' }, { source: 'text', text: 'rice' }] });
+  const cancel = await call('POST', `/whatsapp/campaigns/${sched.data.data.id}/cancel`, A.token);
+  const sentNow = meta.sent.length;
+  await wa.runScheduled(Date.now() + 2 * 3600e3);
+  await wait(100);
+  const retryCancelled = await call('POST', `/whatsapp/campaigns/${sched.data.data.id}/send`, A.token, { retry_failed: true });
+  rec('WA-30', 'Owner', 'Cancelling a scheduled broadcast: nobody gets it, even when its time comes; it cannot be sent again', '200 cancelled 2, nothing sent, 400',
+    `${cancel.status} ${cancel.data?.data?.status} ${cancel.data?.data?.stats?.cancelled} sent+${meta.sent.length - sentNow} ${retryCancelled.status}`,
+    cancel.status === 200 && cancel.data.data.status === 'cancelled' && cancel.data.data.stats.cancelled === 2 && meta.sent.length === sentNow && retryCancelled.status === 400);
+
+  // ---------- 10. A broadcast cut off by a server restart goes on by itself ----------
+  const cut = await call('POST', '/whatsapp/campaigns', A.token, { name: 'Cut off', template_id: tid2, audience: { mode: 'custom', numbers: '+971 50 555 0001, +971 50 555 0002, +971 50 555 0003' }, variables: [{ source: 'text', text: 'Sir' }, { source: 'text', text: 'rice' }] });
+  const cutRec = dataStore.waRecords.find((r) => r.id === cut.data.data.id);
+  cutRec.status = 'sending'; // as saved just before a restart: nothing is running it in this process
+  cutRec.recipients[0].status = 'sent';
+  const restarted = await wa.runScheduled();
+  for (let i = 0; i < 40 && dataStore.waRecords.some((r) => r.kind === 'campaign' && r.status === 'sending'); i++) await wait(50);
+  rec('WA-31', 'Server', 'A broadcast left "sending" by a restart is picked up again and only the rest are sent', 'restarted 1, status sent, 2 new messages',
+    `${restarted} ${cutRec.status} ${meta.sent.filter((m) => /^97150555000[123]$/.test(m.to)).length}`,
+    restarted === 1 && cutRec.status === 'sent' && meta.sent.filter((m) => /^97150555000[123]$/.test(m.to)).length === 2);
+
+  // ---------- 11. Picture-title template from Meta (no picture in the CRM yet) ----------
+  meta.templates.push({ id: 'tplMeta9', name: 'mango_offer', language: 'en', category: 'MARKETING', status: 'APPROVED', components: [{ type: 'HEADER', format: 'IMAGE' }, { type: 'BODY', text: 'Fresh mangoes ready' }] });
+  const sync2 = (await call('POST', '/whatsapp/templates/sync', A.token)).data.data;
+  const mango = sync2.find((x) => x.name === 'mango_offer');
+  const noPic = await call('POST', '/whatsapp/campaigns', A.token, { name: 'Mango', template_id: mango.id, audience: { mode: 'custom', numbers: '+971 50 666 0001' }, send_now: true });
+  const setPic = await call('PUT', `/whatsapp/templates/${mango.id}/picture`, A.token, { media_id: up.data.data.id });
+  const withPic = await call('POST', '/whatsapp/campaigns', A.token, { name: 'Mango', template_id: mango.id, audience: { mode: 'custom', numbers: '+971 50 666 0001' }, send_now: true });
+  for (let i = 0; i < 40 && dataStore.waRecords.some((r) => r.kind === 'campaign' && r.status === 'sending'); i++) await wait(50);
+  const mangoMsg = meta.sent.find((m) => m.to === '971506660001') || {};
+  const mangoHeader = (((mangoMsg.template || {}).components || []).find((c) => c.type === 'header') || {}).parameters;
+  rec('WA-32', 'Owner', 'A synced picture template is refused until its picture is added, then sends with the picture', '400 picture / 200 / 201 with image',
+    `${noPic.status} ${String(noPic.data?.message).slice(0, 30)} / ${setPic.status} / ${withPic.status} ${Boolean(mangoHeader)}`,
+    noPic.status === 400 && /picture/.test(noPic.data.message) && setPic.status === 200 && withPic.status === 201 && Boolean(mangoHeader && mangoHeader[0].image.link));
+
+  const dash30 = (await call('GET', '/whatsapp/dashboard?days=30', A.token)).data.data;
+  rec('WA-33', 'Owner', 'Dashboard chart covers the days chosen (30)', '30 days', dash30.series.length, dash30.series.length === 30);
+
   server.close();
   fake.close();
   const fails = results.filter((x) => x.result === 'FAIL');
