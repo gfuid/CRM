@@ -25,6 +25,7 @@ export const RELEASES = [
       'Exchange rates now come from the same market rate Google shows, for example 1 USD = 92.42 INR.',
       'Small currencies such as VND are worked out through the US dollar, so 1 VND = 0.00354303 INR keeps all its digits.',
       'Typed your own rate? Press “use today’s rate” under the currency rows to go back to the live rate.',
+      '“Need quote in Ton/kg” is now a simple choice: Ton or Kg.',
     ],
   },
   {

@@ -539,9 +539,16 @@ function SheetCalculator({ sheet, setSheet, r }) {
             </td>
           </tr>
           <tr>
-            <td className={sheetCell}>Need quote in Ton/kg <span className="text-[11px] text-slate-500">(1000 = per ton, 1 = per kg)</span></td>
+            <td className={sheetCell}>Need quote in Ton/kg</td>
             <td className={sheetInputCell}>
-              <SheetNum label="Need quote in Ton/kg" value={sheet.quote_kg ?? 1000} onChange={(v) => set({ quote_kg: v, quote_unit: Number(v) === 1 ? 'kg' : 'ton' })} />
+              {/* Shown as words (Ton / Kg); saved as before: 1000 = per ton, 1 = per kg */}
+              <select aria-label="Need quote in Ton/kg" value={String(Number(sheet.quote_kg ?? 1000) || 1000)}
+                onChange={(e) => set({ quote_kg: Number(e.target.value), quote_unit: e.target.value === '1' ? 'kg' : 'ton' })}
+                className={`${sheetSelect} w-full text-right`} data-quote-unit>
+                <option value="1000">Ton (price per ton)</option>
+                <option value="1">Kg (price per kg)</option>
+                {![1, 1000].includes(Number(sheet.quote_kg ?? 1000) || 1000) && <option value={String(sheet.quote_kg)}>{sheet.quote_kg} kg</option>}
+              </select>
             </td>
           </tr>
           <tr>

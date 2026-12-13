@@ -2843,7 +2843,7 @@ export default function Leads() {
                       <button
                         type="button"
                         onClick={() => { setManageIndustries((v) => !v); setShowCustomIndustryInput(false); }}
-                        className="text-xs font-bold text-slate-500 hover:text-rose-600 flex items-center gap-1 cursor-pointer transition-colors"
+                        className={`text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors ${manageIndustries ? 'text-slate-600 hover:text-slate-900' : 'text-rose-600 hover:text-rose-700'}`}
                         data-industry-manage
                       >
                         <Trash2 size={12} /> {manageIndustries ? 'Done' : 'Delete types'}
