@@ -74,7 +74,7 @@ function Preview({ calc, apiBase, getHeaders }) {
               return (
                 <tr key={r.key} data-preview-rate>
                   <td className={cell}>{r.label}<div className="text-[10px] text-slate-500">{fx.status === 'loading' ? 'Getting the live rate…' : fx.status === 'error' ? 'The rate could not be loaded' : `${fx.live ? 'live market rate' : 'daily rate'}${when ? `, ${when}` : ''}`}</div></td>
-                  <td className={`${cell} bg-[#a4c2f4] text-right font-semibold`}>{cur.local && cur.quote && fx.rate ? `1 ${cur.quote} = ${fmt(fx.rate, 4)} ${cur.local}` : '—'}</td>
+                  <td className={`${cell} bg-[#a4c2f4] text-right font-semibold`}>{cur.local && cur.quote && fx.rate ? `1 ${cur.quote} = ${Number(fx.rate).toLocaleString('en-US', { maximumSignificantDigits: 6 })} ${cur.local}` : '—'}</td>
                 </tr>
               );
             }
@@ -82,7 +82,7 @@ function Preview({ calc, apiBase, getHeaders }) {
             if (r.kind === 'currency') {
               const val = Object.prototype.hasOwnProperty.call(test, r.key) ? test[r.key] : r.default;
               const fxWhen = fx.updated_at ? (fx.live ? new Date(fx.updated_at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : new Date(fx.updated_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })) : '';
-              const fxText = fx.status === 'loading' ? 'Getting the live rate…' : fx.status === 'error' ? 'The rate could not be loaded' : fx.rate ? `1 ${cur.quote} = ${fmt(fx.rate, 4)} ${cur.local} · ${fx.live ? 'live market rate' : 'daily rate'}${fxWhen ? `, ${fxWhen}` : ''}` : '';
+              const fxText = fx.status === 'loading' ? 'Getting the live rate…' : fx.status === 'error' ? 'The rate could not be loaded' : fx.rate ? `1 ${cur.quote} = ${Number(fx.rate).toLocaleString('en-US', { maximumSignificantDigits: 6 })} ${cur.local} · ${fx.live ? 'live market rate' : 'daily rate'}${fxWhen ? `, ${fxWhen}` : ''}` : '';
               return (
                 <tr key={r.key} data-preview-currency={r.role || 'local'}>
                   <td className={cell}>{r.label}

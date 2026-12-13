@@ -15,6 +15,18 @@
  */
 export const RELEASES = [
   {
+    id: 'calculator-profit-on-freight',
+    date: '2026-12-13',
+    roles: ['owner', 'staff'],
+    tab: 'shipping',
+    title: 'Export price calculator: profit on freight, small currencies, calmer colours',
+    summary: 'CFR and CIF now add your profit % on the ocean freight too, the same as the CRM team’s calculator.',
+    points: [
+      'Rates of small currencies (for example 1 VND = 0.00353589 INR) are no longer cut to 4 decimals, so the price is exact.',
+      'Softer colours: light blue boxes to type in, light green prices.',
+    ],
+  },
+  {
     id: 'whatsapp-team-inbox-csv-filters',
     date: '2026-12-12',
     roles: ['owner', 'staff'],

@@ -5,9 +5,10 @@
  *
  *   base (local, per ton) = (ex-plant price per kg + transport to port per kg) x 1000
  *   FOB = (base + customs per container / tons per container) x (1 + profit %) / rate
- *   CFR = FOB + ocean freight per container / tons per container                      (no profit on freight)
+ *   CFR = FOB + ocean freight per container / tons per container x (1 + profit %)
  *   CIF = (base + (customs + insurance) per container / tons per container) x (1 + profit %) / rate
- *         + ocean freight per container / tons per container
+ *         + ocean freight per container / tons per container x (1 + profit %)
+ * (Owner, 2026-12-13: the profit % is on the freight too, as in the Admin Console calculator.)
  *
  * A quote "per kg" is the per-ton price / 1000 (the sheet added per-container charges per ton to a per-kg
  * price when "per kg" was chosen; that is corrected here).
@@ -140,8 +141,8 @@ export function calcSheet(input, { hidden = false } = {}) {
   // Quote currency, per ton
   const freight = perContainer(costs.freight_per_container);
   const fob = (costFobLocal * markup) / rate;
-  const cfr = fob + freight;
-  const cif = (costCifLocal * markup) / rate + freight;
+  const cfr = fob + freight * markup;
+  const cif = (costCifLocal * markup) / rate + freight * markup;
   const cost = { fob: costFobLocal / rate, cfr: costFobLocal / rate + freight, cif: costCifLocal / rate + freight };
 
   const key = term.toLowerCase();

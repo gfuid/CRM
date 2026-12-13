@@ -14,6 +14,8 @@ import { toSheetFormula, fromSheetFormula, renameInFormulas, insertAt, cellName 
  */
 
 const KIND_LABELS = { number: 'Input box', select: 'Dropdown', formula: 'Formula', heading: 'Heading', currency: 'Currency', rate: 'Exchange rate' };
+/** Exchange rate with 6 significant digits (1 VND = 0.00353589 INR, not 0). */
+const fmtRate = (v) => (v ? Number(v).toLocaleString('en-US', { maximumSignificantDigits: 6 }) : '');
 const fmt = (v, d = 2) => (v === null || v === undefined ? '' : Number(v).toLocaleString('en-US', { maximumFractionDigits: d }));
 const small = 'px-2 py-1 text-[11px] bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500';
 
@@ -196,7 +198,7 @@ export default function SheetEditor({ rows, setRows, fx, currencyPick: CurrencyP
     }
     if (r.kind === 'rate') {
       if (!cur.local || !cur.quote) return <span className="text-[10px] font-semibold text-rose-700">⚠ Add a Local and a Quote currency row</span>;
-      return <span className="font-semibold tabular-nums">1 {cur.quote} = {fx ? fmt(fx, 4) : '…'} {cur.local} <span className="text-[10px] font-normal text-slate-500">live</span></span>;
+      return <span className="font-semibold tabular-nums">1 {cur.quote} = {fx ? fmtRate(fx) : '…'} {cur.local} <span className="text-[10px] font-normal text-slate-500">live</span></span>;
     }
     if (r.kind === 'select') return <span className="font-semibold">{((r.options || []).find((o) => String(o.value) === String(r.default)) || (r.options || [])[0] || {}).label || 'Choose'} ▾</span>;
     if (r.kind === 'currency') {
@@ -210,7 +212,7 @@ export default function SheetEditor({ rows, setRows, fx, currencyPick: CurrencyP
               <CurrencyPick value={r.default || (r.role === 'quote' ? 'USD' : 'INR')} onChange={(v) => update(i, { default: v })} label={`${r.role === 'quote' ? 'Quote' : 'Local'} currency`} className="bg-white border border-amber-300 rounded px-1 py-0.5 text-[11px] font-semibold cursor-pointer max-w-[7.5rem]" />
             </span>
             <span className="text-[10px] font-normal text-slate-500">{r.role === 'quote' ? 'quote' : 'local'}</span>
-            {rate ? <span className="text-[10px] font-normal text-amber-800 tabular-nums whitespace-nowrap">= {fmt(rate, 4)} {cur.local}</span> : null}
+            {rate ? <span className="text-[10px] font-normal text-amber-800 tabular-nums whitespace-nowrap">= {fmtRate(rate)} {cur.local}</span> : null}
             {r.role === 'quote' && cur.local && cur.quote && cur.local !== cur.quote && !fx ? <span className="text-[10px] font-semibold text-rose-700 whitespace-nowrap" data-sheet-no-rate>no rate for {cur.quote}→{cur.local}</span> : null}
           </span>
         );
@@ -218,12 +220,14 @@ export default function SheetEditor({ rows, setRows, fx, currencyPick: CurrencyP
       return (
         <span className="font-semibold" title="In a formula this cell means today's exchange rate (same as fx)">
           {r.default || (r.role === 'quote' ? 'USD' : 'INR')} ▾ <span className="text-[10px] font-normal text-slate-500">{r.role === 'quote' ? 'quote' : 'local'}</span>
-          {rate ? <span className="ml-1 text-[10px] font-normal text-amber-800 tabular-nums">= {fmt(rate, 4)} {cur.local}</span> : null}
+          {rate ? <span className="ml-1 text-[10px] font-normal text-amber-800 tabular-nums">= {fmtRate(rate)} {cur.local}</span> : null}
         </span>
       );
     }
     const num = <span className="tabular-nums">{r.default === '' || r.default === undefined ? '' : fmt(r.default, 6)}</span>;
     if (r.kind !== 'number' || formulaMode) return num;
+    // The unit dropdown only shows on the row you are on, or where a unit is already chosen (less clutter)
+    if (!r.measure && sel.r !== i) return num;
     // Weight unit right in the cell: people in the CRM then get a MT / Kg / Quintal / Lbs dropdown here,
     // and their value is changed to this unit before the formulas run
     const unitVal = r.measure ? `${r.measure}:${r.base_unit || 'MT'}` : '';

@@ -125,7 +125,7 @@ function QuoteTable({ sheet, setSheet, r, canMoney }) {
         const v = Number(res?.data?.rate) || 0;
         if (!v) { if (!again) setFx((f) => ({ ...f, status: 'error' })); return; }
         if (again && typedRef.current) return; // keep the rate the person typed
-        setIn('currency', { rate: Math.round(v * 10000) / 10000 });
+        setIn('currency', { rate: roundRate(v) });
         setFx({ status: '', typed: false, source: res.data.source || '', updated_at: res.data.updated_at || '' });
       })
       .catch(() => { if (!gone && !again) setFx((f) => ({ ...f, status: 'error' })); });
@@ -138,7 +138,7 @@ function QuoteTable({ sheet, setSheet, r, canMoney }) {
     try {
       const res = await api.getFxRate(cur, loc);
       if (res?.data?.rate) {
-        setIn('currency', { rate: Math.round(Number(res.data.rate) * 10000) / 10000 });
+        setIn('currency', { rate: roundRate(res.data.rate) });
         setFx({ status: '', typed: false, source: res.data.source || '', updated_at: res.data.updated_at || '' });
       }
     } catch { setFx((f) => ({ ...f, status: 'error' })); }
@@ -224,7 +224,7 @@ function QuoteTable({ sheet, setSheet, r, canMoney }) {
           <SheetRow n={8} label="Ocean freight" hint="Per container">
             <SheetInput label="Ocean freight per container" value={sheet.costs?.freight_per_container} onChange={(v) => setIn('costs', { freight_per_container: v })} unit={cur} />
           </SheetRow>
-          <PriceRow term="CFR" r={r} cur={cur} loc={loc} active={r.term === 'CFR'} onPick={() => pick('CFR')} how="FOB + freight (no profit on freight)" />
+          <PriceRow term="CFR" r={r} cur={cur} loc={loc} active={r.term === 'CFR'} onPick={() => pick('CFR')} how="FOB + freight, with the profit % on the freight too" />
           <SheetRow n={9} label="Insurance" hint="Per container">
             <SheetInput label="Insurance per container" value={sheet.costs?.insurance_per_container} onChange={(v) => setIn('costs', { insurance_per_container: v })} unit={loc} />
           </SheetRow>
@@ -389,10 +389,10 @@ function SheetForm({ sheet, setSheet, canMoney, team, leadNames, r, quick = fals
 /* Calculator window: looks like the company's own Google Sheet          */
 /* ------------------------------------------------------------------ */
 
-const sheetCell = 'border border-slate-400 dark:border-slate-600 px-2 py-1';
-const sheetInputCell = `${sheetCell} bg-[#a4c2f4] dark:bg-blue-900/50 p-0`;
-const sheetResultCell = `${sheetCell} bg-[#a2c4c9] dark:bg-teal-900/50 text-right font-bold tabular-nums`;
-const sheetInput = 'w-full bg-transparent px-2 py-1 text-right text-sm font-semibold text-slate-900 dark:text-white tabular-nums focus:outline-none focus:bg-white/60 dark:focus:bg-slate-900/60';
+const sheetCell = 'border border-slate-200 dark:border-slate-700 px-2 py-1';
+const sheetInputCell = `${sheetCell} bg-sky-50 dark:bg-sky-950/40 p-0`;
+const sheetResultCell = `${sheetCell} bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 text-right font-bold tabular-nums`;
+const sheetInput = 'w-full bg-transparent px-2 py-1 text-right text-sm font-semibold text-slate-900 dark:text-white tabular-nums focus:outline-none focus:bg-white focus:ring-2 focus:ring-inset focus:ring-sky-400 dark:focus:bg-slate-900';
 const sheetSelect = 'bg-transparent px-1 py-1 text-sm font-semibold text-slate-900 dark:text-white cursor-pointer focus:outline-none';
 
 function SheetNum({ label, value, onChange }) {
@@ -404,7 +404,9 @@ function SheetNum({ label, value, onChange }) {
 
 /* Currency converter, like Google's: "1 [US Dollar]" on top, "93.51 [Indian Rupee]" below.
    Picking a currency fills today's rate; typing either amount works and sets the rate the formulas use. */
-const round4 = (n) => Math.round(n * 10000) / 10000;
+/** An exchange rate with 6 significant digits: 92.2426, 26087.5, 0.00353589 (4 decimals would turn small rates into 0). */
+const roundRate = (n) => { const x = Number(n); return Number.isFinite(x) && x !== 0 ? Number(x.toPrecision(6)) : 0; };
+const showRate = (n) => (n ? Number(n).toLocaleString('en-US', { maximumSignificantDigits: 6 }) : '?');
 /** "live market rate, 4:24 PM" or "daily rate, 03 Dec" for the rate the server sent. */
 const rateLabel = (source, updatedAt) => {
   const live = /live/i.test(String(source || ''));
@@ -417,7 +419,7 @@ const rateLabel = (source, updatedAt) => {
 const fxNote = (sheet) => {
   const c = sheet.currency || {};
   const rate = Number(c.rate) || 0;
-  const base = `1 ${c.foreign || 'USD'} = ${rate ? rate.toLocaleString('en-US', { maximumFractionDigits: 4 }) : '?'} ${c.local || 'INR'}`;
+  const base = `1 ${c.foreign || 'USD'} = ${showRate(rate)} ${c.local || 'INR'}`;
   if (c.fx_status === 'loading') return `${base} · getting the live rate…`;
   if (c.fx_status === 'error') return `${base} · the rate could not be loaded, type it yourself`;
   if (c.fx_updated_at && c.fx_rate === rate) return `${base} · ${rateLabel(c.fx_source, c.fx_updated_at)}`;
@@ -430,7 +432,7 @@ function ConverterRows({ sheet, setSheet, autoRate = false }) {
   const loc = c.local || 'INR';
   const amount = c.quote_amount === undefined || c.quote_amount === '' ? 1 : c.quote_amount;
   const rate = Number(c.rate) || 0;
-  const localValue = c.local_value !== undefined && c.local_value !== '' && c._typing === 'local' ? c.local_value : (Number(amount) ? round4(Number(amount) * rate) : '');
+  const localValue = c.local_value !== undefined && c.local_value !== '' && c._typing === 'local' ? c.local_value : (Number(amount) ? roundRate(Number(amount) * rate) : '');
   const setCur = (patch) => setSheet((s) => ({ ...s, currency: { ...(s.currency || {}), ...patch } }));
 
   const loadRate = useCallback(async (from, to) => {
@@ -438,7 +440,7 @@ function ConverterRows({ sheet, setSheet, autoRate = false }) {
     setCur({ fx_status: 'loading' });
     try {
       const r = await api.getFxRate(from, to);
-      const v = round4(Number(r?.data?.rate));
+      const v = roundRate(r?.data?.rate);
       if (!v) throw new Error('no rate');
       setSheet((s) => (s.currency?.foreign === from && s.currency?.local === to ? { ...s, currency: { ...s.currency, rate: v, fx_rate: v, fx_status: '', fx_updated_at: r.data.updated_at, fx_source: r.data.source, _typing: '' } } : s));
     } catch {
@@ -458,7 +460,7 @@ function ConverterRows({ sheet, setSheet, autoRate = false }) {
   const typeLocal = (v) => {
     const a = Number(amount) || 1;
     const n = Number(v);
-    setCur({ local_value: v, _typing: 'local', ...(Number.isFinite(n) && n > 0 ? { rate: round4(n / a) } : {}) });
+    setCur({ local_value: v, _typing: 'local', ...(Number.isFinite(n) && n > 0 ? { rate: roundRate(n / a) } : {}) });
   };
   const box = 'w-full min-w-0 bg-transparent px-2 py-1 text-sm font-semibold text-slate-900 dark:text-white tabular-nums focus:outline-none focus:bg-white/60 dark:focus:bg-slate-900/60';
   const sel = `${sheetSelect} max-w-[58%] text-right`;
@@ -628,7 +630,7 @@ function CustomCalculator({ calc }) {
       <td className={sheetInputCell}>
         <div className="flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300 pl-2">
           <span className="shrink-0">1 {cur.quote} =</span>
-          <input type="number" inputMode="decimal" step="any" aria-label={`Exchange rate, ${cur.local} for 1 ${cur.quote}`} value={fx.typed !== '' ? fx.typed : (fx.rate ? Math.round(fx.rate * 10000) / 10000 : '')}
+          <input type="number" inputMode="decimal" step="any" aria-label={`Exchange rate, ${cur.local} for 1 ${cur.quote}`} value={fx.typed !== '' ? fx.typed : (fx.rate ? roundRate(fx.rate) : '')}
             onChange={(e) => setFx((f) => ({ ...f, typed: e.target.value }))} className={sheetInput} />
           <span className="shrink-0 pr-2">{cur.local}</span>
         </div>

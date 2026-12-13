@@ -41,7 +41,8 @@ const quotePerTon = (sheet) => {
   const insurance = perContainer(costs.insurance_per_container);
   const freight = perContainer(costs.freight_per_container);
   const fob = ((goods + customs) * markup) / rate;
-  return { fob: round(fob), cfr: round(fob + freight), cif: round(((goods + customs + insurance) * markup) / rate + freight) };
+  // The profit % is on the ocean freight too (owner, 2026-12-13)
+  return { fob: round(fob), cfr: round(fob + freight * markup), cif: round(((goods + customs + insurance) * markup) / rate + freight * markup) };
 };
 
 module.exports = { upgradeSheet, quotePerTon };

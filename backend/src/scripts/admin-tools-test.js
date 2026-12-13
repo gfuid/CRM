@@ -150,7 +150,7 @@ const login = async (email, password) => (await call('POST', '/auth/login', null
   rec('SU-03', 'Staff', 'Staff cannot open the storage breakdown', '403', staffUsage.status, staffUsage.status === 403);
 
   // 6d. Shipping cost sheets: owner sees everything; staff see shipments and tasks but no costs unless allowed
-  // Same example as the company's "Quotation Calculator" sheet: FOB 145.28, CFR 161.28, CIF 163.45 USD per ton
+  // Company sheet example; since 2026-12-13 the profit % is on the freight too: FOB 145.28, CFR 161.76, CIF 163.93 USD per ton
   const sheetBody = {
     name: 'CI Saigon CIF', buyer: 'Saigon Feed Mill', product: 'Corn DDGS', term: 'CIF', quote_unit: 'ton',
     container: { type: '20 ft', tons_per: 25, count: 2, bags_per: 500 }, currency: { local: 'INR', foreign: 'USD', rate: 95 },
@@ -163,10 +163,10 @@ const login = async (email, password) => (await call('POST', '/auth/login', null
   const shipCreated = await call('PUT', '/shipping/sheets/new', OTH, sheetBody);
   const sid = shipCreated.data?.data?.id;
   const q0 = shipCreated.data?.data?.quote || {};
-  rec('SH-01', 'Owner', 'Owner creates a cost sheet; the server works out the sheet quote (a sent quote is ignored)', '201, 145.28/161.28/163.45', `${shipCreated.status} ${q0.fob}/${q0.cfr}/${q0.cif} ${shipCreated.data?.data?.evil}`, shipCreated.status === 201 && q0.fob === 145.28 && q0.cfr === 161.28 && q0.cif === 163.45 && shipCreated.data.data.price_per_kg === 10 && shipCreated.data.data.evil === undefined && shipCreated.data.data.tasks.length === 1);
+  rec('SH-01', 'Owner', 'Owner creates a cost sheet; the server works out the sheet quote (a sent quote is ignored)', '201, 145.28/161.76/163.93', `${shipCreated.status} ${q0.fob}/${q0.cfr}/${q0.cif} ${shipCreated.data?.data?.evil}`, shipCreated.status === 201 && q0.fob === 145.28 && q0.cfr === 161.76 && q0.cif === 163.93 && shipCreated.data.data.price_per_kg === 10 && shipCreated.data.data.evil === undefined && shipCreated.data.data.tasks.length === 1);
   const staffView = await call('GET', '/shipping', OTHSTAFF);
   const sv = (staffView.data?.data || []).find((x) => x.id === sid) || {};
-  rec('SH-02', 'Staff', 'Staff (default) see the quote but no costs, profit, commissions or tax', 'quote 163.45, no money keys', `${staffView.status} ${sv.quote?.cif} ${Object.keys(sv).filter((k) => ['price_per_kg', 'transport_per_kg', 'costs', 'profit_pct', 'commission', 'tax_pct'].includes(k)).join(',') || 'none'}`, staffView.status === 200 && sv.name === 'CI Saigon CIF' && sv.quote?.cif === 163.45 && sv.costs === undefined && sv.price_per_kg === undefined && sv.profit_pct === undefined && staffView.data.meta.can_see_money === false);
+  rec('SH-02', 'Staff', 'Staff (default) see the quote but no costs, profit, commissions or tax', 'quote 163.93, no money keys', `${staffView.status} ${sv.quote?.cif} ${Object.keys(sv).filter((k) => ['price_per_kg', 'transport_per_kg', 'costs', 'profit_pct', 'commission', 'tax_pct'].includes(k)).join(',') || 'none'}`, staffView.status === 200 && sv.name === 'CI Saigon CIF' && sv.quote?.cif === 163.93 && sv.costs === undefined && sv.price_per_kg === undefined && sv.profit_pct === undefined && staffView.data.meta.can_see_money === false);
   const staffEdit = await call('PUT', `/shipping/sheets/${sid}`, OTHSTAFF, { ...sv, term: 'FOB', price_per_kg: 1, profit_pct: 50, costs: { customs_per_container: 0 } });
   const ownerAfter = ((await call('GET', '/shipping', OTH)).data?.data || []).find((x) => x.id === sid) || {};
   rec('SH-03', 'Staff', 'Staff can change the term but not the hidden costs; the quote stays right', 'FOB, 10/kg, 3%, 145.28', `${staffEdit.status} ${ownerAfter.term} ${ownerAfter.price_per_kg} ${ownerAfter.profit_pct} ${ownerAfter.quote?.fob}`, staffEdit.status === 200 && ownerAfter.term === 'FOB' && ownerAfter.price_per_kg === 10 && ownerAfter.profit_pct === 3 && ownerAfter.costs.customs_per_container === 60000 && ownerAfter.quote.fob === 145.28);
