@@ -1,5 +1,5 @@
 /**
- * Tests: live exchange rate (Wise → Yahoo Finance → Coinbase) with fallback to the daily table. No network: fetch is faked.
+ * Tests: live exchange rate (Yahoo Finance, same as Google → Wise → Coinbase) with fallback to the daily table. No network: fetch is faked.
  *   node src/scripts/fx-test.js
  */
 const fx = require('../utils/fxRates');
@@ -26,6 +26,8 @@ const T = 1796393761017;
       if (url.includes('yahoo')) {
         if (!yahooOk) throw new Error('HTTP 429');
         if (url.includes('USDINR=X')) return yahoo(92.97);
+        if (url.includes('USDVND=X')) return yahoo(26085);
+        if (url.includes('VNDINR=X')) return yahoo(0.0035); // Yahoo's direct quote has only 2 digits
         throw new Error('HTTP 404');
       }
       if (url.includes('coinbase')) {
@@ -41,23 +43,25 @@ const T = 1796393761017;
   fx.clearRates();
   let n = make();
   const a = await fx.getLiveRate('usd', 'inr', { fetcher: n.fetcher, now: T + 1000 });
-  check('FX-01', 'USD→INR comes from Wise’s live mid-market rate, with its time', a.rate === 92.9513 && a.live === true && /Wise/.test(a.source) && a.updated_at === new Date(T).toISOString(), a);
+  check('FX-01', 'USD→INR comes from Yahoo Finance (the rate Google shows), with its time', a.rate === 92.97 && a.live === true && /Yahoo/.test(a.source) && a.updated_at === new Date(1796315042000).toISOString(), a);
   const before = n.calls.length;
   await fx.getLiveRate('USD', 'INR', { fetcher: n.fetcher, now: T + 1000 + 50e3 });
   check('FX-02', 'Asked again within a minute: no new call', n.calls.length === before, n.calls.length - before);
   await fx.getLiveRate('USD', 'INR', { fetcher: n.fetcher, now: T + 1000 + 61e3 });
   check('FX-03', 'After a minute it asks again', n.calls.length > before, n.calls.length - before);
   const b = await fx.getLiveRate('INR', 'USD', { fetcher: n.fetcher, now: T });
-  check('FX-04', 'A small rate (INR→USD) is worked out from the opposite pair, not rounded to 4 decimals', Math.abs(b.rate - 1 / 92.9513) < 1e-9, b.rate);
+  check('FX-04', 'A small rate (INR→USD) is worked out from the opposite pair, not rounded to 4 decimals', Math.abs(b.rate - 1 / 92.97) < 1e-9, b.rate);
+  const v = await fx.getLiveRate('VND', 'INR', { fetcher: n.fetcher, now: T });
+  check('FX-14', 'VND→INR: a short quote (0.0035) is replaced by USD→INR ÷ USD→VND with full digits', Math.abs(v.rate - 92.97 / 26085) < 1e-12 && /Yahoo/.test(v.source), v.rate);
   const e = await fx.getLiveRate('EUR', 'AED', { fetcher: n.fetcher, now: T });
   check('FX-05', 'Any pair works, not only USD/INR (EUR→AED)', e.rate === 3.97865 && e.live, e);
   const same = await fx.getLiveRate('EUR', 'EUR', { fetcher: n.fetcher });
   check('FX-06', 'Same currency is 1', same.rate === 1, same);
 
   fx.clearRates();
-  n = make({ wise: false });
+  n = make({ yahooOk: false });
   const y = await fx.getLiveRate('USD', 'INR', { fetcher: n.fetcher, now: T });
-  check('FX-07', 'Wise down: Yahoo Finance is used', y.rate === 92.97 && /Yahoo/.test(y.source) && y.live, y);
+  check('FX-07', 'Yahoo down: Wise is used', y.rate === 92.9513 && /Wise/.test(y.source) && y.live, y);
   fx.clearRates();
   n = make({ wise: false, yahooOk: false });
   const c = await fx.getLiveRate('USD', 'INR', { fetcher: n.fetcher, now: T });
@@ -71,7 +75,7 @@ const T = 1796393761017;
   n = make();
   await fx.getLiveRate('USD', 'INR', { fetcher: n.fetcher, now: T });
   const s = await fx.getLiveRate('USD', 'INR', { fetcher: async () => { throw new Error('down'); }, now: T + 10 * 60e3 });
-  check('FX-10', 'A failed refresh keeps the last live rate (marked stale)', s.rate === 92.9513 && s.stale === true, s);
+  check('FX-10', 'A failed refresh keeps the last live rate (marked stale)', s.rate === 92.97 && s.stale === true, s);
   let threw = false;
   fx.clearRates();
   try { await fx.getLiveRate('USD', 'INR', { fetcher: async () => { throw new Error('down'); } }); } catch { threw = true; }
@@ -79,7 +83,7 @@ const T = 1796393761017;
   let bad = false;
   try { await fx.getLiveRate('U$', 'INR', { fetcher: n.fetcher }); } catch { bad = true; }
   check('FX-12', 'A wrong currency code is refused', bad, bad);
-  const st = await fx.liveStatus('USD', 'INR', { fetcher: make({ yahooOk: false }).fetcher });
+  const st = await fx.liveStatus('USD', 'INR', { fetcher: make({ wise: false }).fetcher });
   check('FX-13', 'The status check lists each source and whether it answers', st.length === 3 && st[0].ok && !st[1].ok && st[2].ok, st);
 
   console.log(`EXCHANGE RATES: ${pass} PASSED | ${fail} FAILED | TOTAL: ${pass + fail}`);

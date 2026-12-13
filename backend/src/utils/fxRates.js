@@ -55,21 +55,24 @@ const liveCache = new Map(); // "USDINR" -> { at, data }
 /** Live sources, tried in order. parse(json, from, to) -> { rate, time (ms) } or null. */
 const LIVE_SOURCES = [
   {
+    name: 'Yahoo',
+    label: 'Yahoo Finance (live market rate, same as Google)',
+    url: (f, t) => `${process.env.FX_LIVE_BASE || 'https://query2.finance.yahoo.com'}/v8/finance/chart/${f}${t}=X?range=1d&interval=1d`,
+    link: (f, t) => `https://finance.yahoo.com/quote/${f}${t}=X`,
+    // Through the US dollar, like Google: USD→VND and USD→INR are deep markets with full digits, while
+    // a direct VND→INR quote has only 2 (0.0035)
+    viaUsd: true,
+    parse: (j) => {
+      const m = j && j.chart && j.chart.result && j.chart.result[0] && j.chart.result[0].meta;
+      return m && Number(m.regularMarketPrice) > 0 ? { rate: Number(m.regularMarketPrice), time: m.regularMarketTime ? m.regularMarketTime * 1000 : null } : null;
+    },
+  },
+  {
     name: 'Wise',
     label: 'Wise (live mid-market rate)',
     url: (f, t) => `${process.env.FX_WISE_BASE || 'https://wise.com'}/rates/live?source=${f}&target=${t}`,
     link: (f, t) => `https://wise.com/currency-converter/${f.toLowerCase()}-to-${t.toLowerCase()}-rate`,
     parse: (j) => (j && Number(j.value) > 0 ? { rate: Number(j.value), time: Number(j.time) || null } : null),
-  },
-  {
-    name: 'Yahoo',
-    label: 'Yahoo Finance (live market rate)',
-    url: (f, t) => `${process.env.FX_LIVE_BASE || 'https://query2.finance.yahoo.com'}/v8/finance/chart/${f}${t}=X?range=1d&interval=1d`,
-    link: (f, t) => `https://finance.yahoo.com/quote/${f}${t}=X`,
-    parse: (j) => {
-      const m = j && j.chart && j.chart.result && j.chart.result[0] && j.chart.result[0].meta;
-      return m && Number(m.regularMarketPrice) > 0 ? { rate: Number(m.regularMarketPrice), time: m.regularMarketTime ? m.regularMarketTime * 1000 : null } : null;
-    },
   },
   {
     name: 'Coinbase',
@@ -84,7 +87,7 @@ const LIVE_SOURCES = [
 ];
 
 /** One source for one pair; small rates (e.g. INR→USD 0.0108) are taken as 1 ÷ the opposite pair for full precision. */
-const askSource = async (src, f, t, fetcher) => {
+const askDirect = async (src, f, t, fetcher) => {
   const got = src.parse(await fetcher(src.url(f, t)), f, t);
   if (!got || !Number.isFinite(got.rate)) return null;
   let { rate } = got;
@@ -95,6 +98,22 @@ const askSource = async (src, f, t, fetcher) => {
     } catch { /* keep the direct rate */ }
   }
   return { rate, time: got.time };
+};
+
+/** Significant digits of a quote: 0.0035 has 2, 92.42 has 4. */
+const sigDigits = (n) => String(n).replace(/e.*$/i, '').replace('.', '').replace(/^0+/, '').length;
+
+/** One source for one pair. A short direct quote (VND→INR 0.0035) is replaced by the cross through the dollar,
+ *  (USD→INR) ÷ (USD→VND), which keeps full digits, the way Google shows it. */
+const askSource = async (src, f, t, fetcher) => {
+  let direct = null;
+  try { direct = await askDirect(src, f, t, fetcher); } catch { /* try the cross */ }
+  if (!src.viaUsd || (direct && sigDigits(direct.rate) >= 4)) return direct;
+  const leg = (c) => (c === 'USD' ? { rate: 1, time: null } : askDirect(src, 'USD', c, fetcher).catch(() => null));
+  const [usdF, usdT] = await Promise.all([leg(f), leg(t)]);
+  if (!usdF || !usdT || !(usdF.rate > 0) || !(usdT.rate > 0)) return direct;
+  const times = [usdF.time, usdT.time].filter(Boolean);
+  return { rate: usdT.rate / usdF.rate, time: times.length ? Math.min(...times) : null };
 };
 
 /**

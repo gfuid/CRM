@@ -15,6 +15,19 @@
  */
 export const RELEASES = [
   {
+    id: 'calculator-currency-boxes-google-rate',
+    date: '2026-12-13',
+    roles: ['owner', 'staff'],
+    tab: 'shipping',
+    title: 'Price calculator: type in both currency boxes, rates match Google',
+    summary: 'Both amounts in the currency rows can now be cleared and typed. Typing the lower amount sets your own rate.',
+    points: [
+      'Exchange rates now come from the same market rate Google shows, for example 1 USD = 92.42 INR.',
+      'Small currencies such as VND are worked out through the US dollar, so 1 VND = 0.00354303 INR keeps all its digits.',
+      'Typed your own rate? Press “use today’s rate” under the currency rows to go back to the live rate.',
+    ],
+  },
+  {
     id: 'email-password-reset-staff-invite',
     date: '2026-12-13',
     roles: ['owner', 'staff'],

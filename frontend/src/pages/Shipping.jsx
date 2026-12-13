@@ -407,6 +407,10 @@ function SheetNum({ label, value, onChange }) {
 /** An exchange rate with 6 significant digits: 92.2426, 26087.5, 0.00353589 (4 decimals would turn small rates into 0). */
 const roundRate = (n) => { const x = Number(n); return Number.isFinite(x) && x !== 0 ? Number(x.toPrecision(6)) : 0; };
 const showRate = (n) => (n ? Number(n).toLocaleString('en-US', { maximumSignificantDigits: 6 }) : '?');
+/** A number for a box people type in: 6 significant digits, never "3.8e-5" and no thousands commas. */
+const plainNum = (n) => (Number.isFinite(Number(n)) && Number(n) !== 0 ? Number(n).toLocaleString('en-US', { maximumSignificantDigits: 6, useGrouping: false }) : '');
+/** Keep only what a decimal number can hold while typing ("0.0000", "12.", ","→"."). */
+const cleanTyped = (v) => String(v).replace(',', '.').replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1');
 /** "live market rate, 4:24 PM" or "daily rate, 03 Dec" for the rate the server sent. */
 const rateLabel = (source, updatedAt) => {
   const live = /live/i.test(String(source || ''));
@@ -430,9 +434,10 @@ function ConverterRows({ sheet, setSheet, autoRate = false }) {
   const c = sheet.currency || {};
   const cur = c.foreign || 'USD';
   const loc = c.local || 'INR';
-  const amount = c.quote_amount === undefined || c.quote_amount === '' ? 1 : c.quote_amount;
+  // Both boxes can be cleared and typed freely: what is typed stays as typed; the other box follows
+  const amount = c.quote_amount === undefined ? '1' : String(c.quote_amount);
   const rate = Number(c.rate) || 0;
-  const localValue = c.local_value !== undefined && c.local_value !== '' && c._typing === 'local' ? c.local_value : (Number(amount) ? roundRate(Number(amount) * rate) : '');
+  const localValue = c._typing === 'local' ? String(c.local_value ?? '') : (Number(amount) > 0 ? plainNum(Number(amount) * rate) : '');
   const setCur = (patch) => setSheet((s) => ({ ...s, currency: { ...(s.currency || {}), ...patch } }));
 
   const loadRate = useCallback(async (from, to) => {
@@ -456,11 +461,14 @@ function ConverterRows({ sheet, setSheet, autoRate = false }) {
     setCur({ [key]: value });
     loadRate(next.foreign || 'USD', next.local || 'INR');
   };
-  const typeAmount = (v) => setCur({ quote_amount: v, _typing: '' });
-  const typeLocal = (v) => {
-    const a = Number(amount) || 1;
+  // Typing the top amount keeps the rate and works out the bottom one
+  const typeAmount = (raw) => setCur({ quote_amount: cleanTyped(raw), _typing: '' });
+  // Typing the bottom amount sets your own rate: bottom ÷ top
+  const typeLocal = (raw) => {
+    const v = cleanTyped(raw);
+    const a = Number(amount) > 0 ? Number(amount) : 1;
     const n = Number(v);
-    setCur({ local_value: v, _typing: 'local', ...(Number.isFinite(n) && n > 0 ? { rate: roundRate(n / a) } : {}) });
+    setCur({ local_value: v, _typing: 'local', ...(Number.isFinite(n) && n > 0 ? { rate: n / a } : {}) });
   };
   const box = 'w-full min-w-0 bg-transparent px-2 py-1 text-sm font-semibold text-slate-900 dark:text-white tabular-nums focus:outline-none focus:bg-white/60 dark:focus:bg-slate-900/60';
   const sel = `${sheetSelect} max-w-[58%] text-right`;
@@ -470,7 +478,7 @@ function ConverterRows({ sheet, setSheet, autoRate = false }) {
         <td className={sheetCell}>share quote in which currency USD/other currency</td>
         <td className={sheetInputCell}>
           <div className="flex items-center gap-1">
-            <input type="number" inputMode="decimal" step="any" aria-label="Amount in quote currency" value={amount} onChange={(e) => typeAmount(e.target.value)} className={box} />
+            <input type="text" inputMode="decimal" autoComplete="off" aria-label="Amount in quote currency" value={amount} onChange={(e) => typeAmount(e.target.value)} onBlur={() => { if (!(Number(amount) > 0)) setCur({ quote_amount: '1', _typing: '' }); }} className={box} />
             <CurrencySelect value={cur} onChange={(v) => pick('foreign', v)} label="Quote currency" className={sel} />
           </div>
         </td>
@@ -479,7 +487,7 @@ function ConverterRows({ sheet, setSheet, autoRate = false }) {
         <td className={sheetCell}>Local value in currency</td>
         <td className={sheetInputCell}>
           <div className="flex items-center gap-1">
-            <input type="number" inputMode="decimal" step="any" aria-label="Local value" value={localValue} onChange={(e) => typeLocal(e.target.value)} className={box} />
+            <input type="text" inputMode="decimal" autoComplete="off" aria-label="Local value" value={localValue} onChange={(e) => typeLocal(e.target.value)} onBlur={() => setCur({ _typing: '' })} className={box} />
             <CurrencySelect value={loc} onChange={(v) => pick('local', v)} label="Your local currency" className={sel} />
           </div>
         </td>
@@ -523,7 +531,12 @@ function SheetCalculator({ sheet, setSheet, r }) {
           </tr>
           <ConverterRows sheet={sheet} setSheet={setSheet} autoRate />
           <tr>
-            <td colSpan={2} className={`${sheetCell} text-[11px] text-slate-500 bg-white dark:bg-slate-900`} data-fx-note>{fxNote(sheet)}</td>
+            <td colSpan={2} className={`${sheetCell} text-[11px] text-slate-500 bg-white dark:bg-slate-900`} data-fx-note>
+              {fxNote(sheet)}
+              {Number(sheet.currency?.fx_rate) > 0 && Number(sheet.currency?.rate) !== Number(sheet.currency?.fx_rate) && (
+                <button type="button" onClick={() => setIn('currency', { rate: sheet.currency.fx_rate, _typing: '', local_value: '' })} className="ml-1 font-semibold text-emerald-700 cursor-pointer" data-fx-use-live>· use today’s rate ({showRate(sheet.currency.fx_rate)})</button>
+              )}
+            </td>
           </tr>
           <tr>
             <td className={sheetCell}>Need quote in Ton/kg <span className="text-[11px] text-slate-500">(1000 = per ton, 1 = per kg)</span></td>
