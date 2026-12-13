@@ -15,6 +15,22 @@
  */
 export const RELEASES = [
   {
+    id: 'email-password-reset-staff-invite',
+    date: '2026-12-13',
+    roles: ['owner', 'staff'],
+    title: 'Forgot password by email, and emails for new staff',
+    summary: 'Forgot your password? Press “Forgot password?” on the login page and set a new one with a 6-digit code from your email.',
+    points: {
+      owner: [
+        'When you add a staff member, they get an email with the login link. The password is never in the email.',
+        'After any password change you get a “password was changed” email, so a change you did not make never goes unnoticed.',
+      ],
+      staff: [
+        'After any password change you get a “password was changed” email, so a change you did not make never goes unnoticed.',
+      ],
+    },
+  },
+  {
     id: 'calculator-profit-on-freight',
     date: '2026-12-13',
     roles: ['owner', 'staff'],

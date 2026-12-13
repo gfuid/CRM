@@ -178,6 +178,24 @@ class ApiClient {
     return this.request('/auth/me');
   }
 
+  /** Sign-up email code */
+  verifyEmail(code) {
+    return this.request('/auth/verify-email', { method: 'POST', body: JSON.stringify({ code }) });
+  }
+
+  resendVerifyCode() {
+    return this.request('/auth/verify-email/resend', { method: 'POST', body: '{}' });
+  }
+
+  /** Forgot password: a code by email, then a new password with that code */
+  forgotPassword(email) {
+    return this.request('/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) });
+  }
+
+  resetPassword({ email, code, password }) {
+    return this.request('/auth/reset-password', { method: 'POST', body: JSON.stringify({ email, code, password }) });
+  }
+
   updateProfile(profileData) {
     return this.request('/auth/profile', {
       method: 'PATCH',

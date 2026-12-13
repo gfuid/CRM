@@ -405,6 +405,20 @@ export function AuthProvider({ children }) {
     }
   };
 
+  // The sign-up email code was entered: open the CRM
+  const markEmailVerified = () => {
+    setUser((prev) => (prev ? { ...prev, email_verified: true } : prev));
+    setProfile((prev) => (prev ? { ...prev, email_verified: true } : prev));
+    try {
+      const saved = JSON.parse(localStorage.getItem('crm_user_session') || 'null');
+      if (saved && saved.user) {
+        saved.user.email_verified = true;
+        if (saved.profile) saved.profile.email_verified = true;
+        localStorage.setItem('crm_user_session', JSON.stringify(saved));
+      }
+    } catch { /* ignore */ }
+  };
+
   // Sign out - terminates session and returns to login/landing
   const signOut = () => {
     localStorage.removeItem('crm_token');
@@ -575,6 +589,7 @@ export function AuthProvider({ children }) {
     deleteStaffMember,
     signIn,
     signOut,
+    markEmailVerified,
     updateProfile,
     getTeamMembers,
     isOwner,

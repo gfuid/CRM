@@ -8,6 +8,7 @@ const config = require('../config/env');
 const { isSuperAdmin, isOwnerUser, staffBelongsToOwner } = require('../utils/access');
 const { isValidAvatarUrl, AVATAR_URL_MESSAGE } = require('../utils/avatar');
 const { tenantFootprint, storageLimitMb, usageSummary, clearUsageCache, DEFAULT_STORAGE_LIMIT_MB } = require('../utils/usage');
+const mailer = require('../services/mailer.service');
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const STAFF_ROLES = ['manager', 'agent'];
@@ -327,6 +328,8 @@ const createUser = async (req, res) => {
 
   dataStore.users.push(newUser);
   dbSync.saveUser(newUser);
+  // "You were added to <company>": login link only, never the password
+  mailer.sendStaffInviteEmail(newUser, owner).catch(() => {});
 
   // Record audit log
   const auditLog = {

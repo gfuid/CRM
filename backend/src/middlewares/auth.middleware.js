@@ -72,6 +72,11 @@ const authenticate = async (req, res, next) => {
     }
   }
 
+  // A new owner who has not confirmed the sign-up email yet may only use /auth (enter the code, log out)
+  if (user.email_verified === false && !/\/api\/v1\/auth\//.test(req.originalUrl || '')) {
+    return res.status(403).json({ success: false, code: 'EMAIL_NOT_VERIFIED', message: 'Confirm your email first: enter the 6-digit code we sent you.' });
+  }
+
   const cleanUser = { ...user };
   delete cleanUser.password;
   delete cleanUser.staff_password;

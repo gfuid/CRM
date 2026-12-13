@@ -1,6 +1,7 @@
 /**
  * Mailer Service
- * - Platform transport (env SMTP_*): transactional mails such as the registration thank-you.
+ * - Platform transport: transactional mails (sign-up code, welcome, staff invite, password reset).
+ *   Resend (env RESEND_API_KEY, MAIL_FROM) when set, otherwise SMTP (env SMTP_*).
  * - Owner transport (per-company SMTP credentials, encrypted at rest): email marketing campaigns.
  */
 
@@ -91,13 +92,80 @@ const welcomeEmail = ({ name, companyName, loginUrl }) => {
   return { subject, html, text };
 };
 
+const button = (href, label) => `<p style="margin:20px 0"><a href="${escapeHtml(href)}" style="display:inline-block;background:#059669;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:600">${escapeHtml(label)}</a></p>`;
+const FOOTER = 'Travel-Trade CRM · Export & Commodity Trade Platform';
+
+/** A 6-digit code: to confirm the email on sign-up, or to set a new password. */
+const codeEmail = ({ name, code, purpose }) => {
+  const reset = purpose === 'reset';
+  const subject = reset ? `${code} is your Travel-Trade CRM password code` : `${code} is your Travel-Trade CRM sign-up code`;
+  const intro = reset ? 'Use this code to set a new password for your CRM account.' : 'Use this code to confirm your email and open your new CRM workspace.';
+  const bodyHtml = `
+    <p style="margin:0 0 14px 0;line-height:1.6">Hi ${escapeHtml(name || 'there')},</p>
+    <p style="margin:0 0 14px 0;line-height:1.6">${intro}</p>
+    <p style="margin:18px 0;font-size:32px;font-weight:800;letter-spacing:8px;color:#065f46;font-family:Consolas,Menlo,monospace">${escapeHtml(code)}</p>
+    <p style="margin:0 0 14px 0;line-height:1.6;color:#475569">The code works for 15 minutes. Never share it; our team will never ask for it.</p>
+    <p style="margin:0;line-height:1.6;color:#475569">${reset ? 'If you did not ask for a new password, ignore this email. Your password stays the same.' : 'If you did not create this account, you can ignore this email.'}</p>`;
+  const text = `Hi ${name || 'there'},\n\n${intro}\n\nCode: ${code}\n\nThe code works for 15 minutes. Never share it.\n${reset ? 'If you did not ask for a new password, ignore this email.' : 'If you did not create this account, ignore this email.'}`;
+  return { subject, html: wrapHtml({ title: subject, bodyHtml, footerHtml: FOOTER }), text };
+};
+
+/** A new staff member: who added them, where to log in. The password is never sent by email. */
+const staffInviteEmail = ({ name, companyName, ownerName, email, loginUrl }) => {
+  const subject = `${ownerName || companyName || 'Your company'} added you to Travel-Trade CRM`;
+  const bodyHtml = `
+    <h1 style="margin:0 0 12px 0;font-size:20px;color:#065f46">You have a CRM account</h1>
+    <p style="margin:0 0 14px 0;line-height:1.6">Hi ${escapeHtml(name || 'there')},</p>
+    <p style="margin:0 0 14px 0;line-height:1.6"><strong>${escapeHtml(ownerName || 'Your company owner')}</strong> added you to the <strong>${escapeHtml(companyName || 'company')}</strong> workspace in Travel-Trade CRM.</p>
+    <p style="margin:0 0 14px 0;line-height:1.6">Log in with <strong>${escapeHtml(email)}</strong>. Your owner will give you the password, or press “Forgot password?” on the login page to set your own.</p>
+    ${button(loginUrl, 'Open the CRM')}
+    <p style="margin:0;line-height:1.6;color:#475569">If you do not know this company, ignore this email.</p>`;
+  const text = `Hi ${name || 'there'},\n\n${ownerName || 'Your company owner'} added you to the ${companyName || 'company'} workspace in Travel-Trade CRM.\nLog in with ${email}. Your owner will give you the password, or press "Forgot password?" on the login page to set your own.\n\n${loginUrl}`;
+  return { subject, html: wrapHtml({ title: subject, bodyHtml, footerHtml: FOOTER }), text };
+};
+
+/** Sent after any password change, so a stranger's change does not go unnoticed. */
+const passwordChangedEmail = ({ name, loginUrl }) => {
+  const subject = 'Your Travel-Trade CRM password was changed';
+  const when = new Date().toUTCString();
+  const bodyHtml = `
+    <p style="margin:0 0 14px 0;line-height:1.6">Hi ${escapeHtml(name || 'there')},</p>
+    <p style="margin:0 0 14px 0;line-height:1.6">The password of your CRM account was changed on ${escapeHtml(when)}. Other devices were signed out.</p>
+    <p style="margin:0 0 14px 0;line-height:1.6;color:#b91c1c"><strong>Not you?</strong> Press “Forgot password?” on the login page now to set a new one, and tell your company owner.</p>
+    ${button(loginUrl, 'Open the login page')}`;
+  const text = `Hi ${name || 'there'},\n\nThe password of your CRM account was changed on ${when}. Other devices were signed out.\nNot you? Press "Forgot password?" on the login page now: ${loginUrl}`;
+  return { subject, html: wrapHtml({ title: subject, bodyHtml, footerHtml: FOOTER }), text };
+};
+
 /* ------------------------------------------------------------------ */
 /* Transports                                                          */
 /* ------------------------------------------------------------------ */
 
 let platformTransport = null;
 
-const isPlatformMailConfigured = () => Boolean(config.smtp.host && config.smtp.user && config.smtp.pass);
+const resendKey = () => String(process.env.RESEND_API_KEY || '').trim();
+const platformFrom = () => process.env.MAIL_FROM || 'Travel-Trade CRM <no-reply@travel-trade.co.in>';
+const isPlatformMailConfigured = () => Boolean(resendKey() || (config.smtp.host && config.smtp.user && config.smtp.pass));
+
+/** Resend's email API (https). RESEND_API_BASE can point to a fake server in tests. */
+const sendViaResend = async ({ to, subject, html, text }) => {
+  const base = (process.env.RESEND_API_BASE || 'https://api.resend.com').replace(/\/$/, '');
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  try {
+    const res = await fetch(`${base}/emails`, {
+      method: 'POST',
+      signal: ctrl.signal,
+      headers: { Authorization: `Bearer ${resendKey()}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: platformFrom(), to: [to], subject, html, text, ...(process.env.MAIL_REPLY_TO ? { reply_to: process.env.MAIL_REPLY_TO } : {}) }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.message || data.name || `Resend answered ${res.status}`);
+    return { ok: true, messageId: data.id };
+  } finally {
+    clearTimeout(timer);
+  }
+};
 
 const getPlatformTransport = () => {
   if (!isPlatformMailConfigured()) return null;
@@ -114,6 +182,14 @@ const getPlatformTransport = () => {
 
 /** Send a transactional mail from the platform sender. Never throws; returns {ok, error}. */
 const sendPlatformMail = async ({ to, subject, html, text }) => {
+  if (resendKey()) {
+    try {
+      return await sendViaResend({ to, subject, html, text });
+    } catch (err) {
+      console.warn(`[Mailer] Resend mail to ${to} failed:`, err.message);
+      return { ok: false, error: err.message };
+    }
+  }
   const transport = getPlatformTransport();
   if (!transport) {
     console.warn(`[Mailer] Platform SMTP not configured. Skipped mail to ${to}: "${subject}"`);
@@ -133,6 +209,13 @@ const sendWelcomeEmail = async (user, companyName) => {
   const mail = welcomeEmail({ name: user.name, companyName, loginUrl: `${config.appUrl}/login` });
   return sendPlatformMail({ to: user.email, ...mail });
 };
+
+const sendCodeEmail = (user, code, purpose) => sendPlatformMail({ to: user.email, ...codeEmail({ name: user.name, code, purpose }) });
+const sendStaffInviteEmail = (staff, owner) => sendPlatformMail({
+  to: staff.email,
+  ...staffInviteEmail({ name: staff.name, companyName: owner.company_name, ownerName: owner.name, email: staff.email, loginUrl: `${config.appUrl}/login` }),
+});
+const sendPasswordChangedEmail = (user) => sendPlatformMail({ to: user.email, ...passwordChangedEmail({ name: user.name, loginUrl: `${config.appUrl}/login` }) });
 
 /** Build a nodemailer transport from an owner's stored SMTP settings (password encrypted). */
 const createOwnerTransport = (settings) => {
@@ -184,6 +267,12 @@ module.exports = {
   wrapHtml,
   escapeHtml,
   welcomeEmail,
+  codeEmail,
+  staffInviteEmail,
+  passwordChangedEmail,
+  sendCodeEmail,
+  sendStaffInviteEmail,
+  sendPasswordChangedEmail,
   isPlatformMailConfigured,
   sendPlatformMail,
   sendWelcomeEmail,

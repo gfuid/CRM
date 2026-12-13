@@ -43,6 +43,7 @@ const CalendarPage = lazyWithRetry(() => import('./pages/Calendar'));
 const FollowUp = lazyWithRetry(() => import('./pages/FollowUp'));
 const LoginPage = lazyWithRetry(() => import('./pages/LoginPage'));
 const RegisterPage = lazyWithRetry(() => import('./pages/RegisterPage'));
+const VerifyEmailPage = lazyWithRetry(() => import('./pages/VerifyEmailPage'));
 const EmailMarketing = lazyWithRetry(() => import('./pages/EmailMarketing'));
 const WhatsAppMarketing = lazyWithRetry(() => import('./pages/WhatsAppMarketing'));
 const SocialMedia = lazyWithRetry(() => import('./pages/SocialMedia'));
@@ -298,6 +299,15 @@ function AppContent() {
             onBackToLanding={() => navigateAuth('landing')}
           />
         )}
+      </Suspense>
+    );
+  }
+
+  // A new owner confirms the sign-up email (6-digit code) before the CRM opens
+  if (profile.email_verified === false) {
+    return (
+      <Suspense fallback={<PageSkeleton />}>
+        <VerifyEmailPage />
       </Suspense>
     );
   }

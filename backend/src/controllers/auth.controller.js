@@ -1,4 +1,5 @@
 const bcrypt = require('bcryptjs');
+const authCodes = require('../utils/authCodes');
 const jwt = require('jsonwebtoken');
 const config = require('../config/env');
 const ApiResponse = require('../utils/apiResponse');
@@ -129,6 +130,7 @@ const login = async (req, res) => {
     data_scope: user.data_scope || 'own_only',
     permissions: user.permissions || {},
     staff_limit: user.staff_limit !== undefined && user.staff_limit !== null ? Number(user.staff_limit) : 2,
+    email_verified: user.email_verified !== false,
     last_login: user.last_login,
     created_at: user.created_at,
   };
@@ -212,6 +214,8 @@ const register = async (req, res) => {
     department: department || (isOwner ? 'Executive Management' : 'Sales Outreach'),
     phone: phone || '',
     is_active: true,
+    // New owners confirm their email with a code when the platform turns it on (REQUIRE_EMAIL_VERIFICATION=true)
+    email_verified: !verificationRequired(),
     avatar_url: `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(name)}`,
     last_login: new Date().toISOString(),
     created_at: new Date().toISOString(),
@@ -232,7 +236,9 @@ const register = async (req, res) => {
   // Each owner keeps their own company name/plan on their user record; the global company record is not touched.
 
   // Thank-you / welcome email from the platform sender (non-blocking, never fails registration)
-  if (isOwner) {
+  if (!newUser.email_verified) {
+    mailer.sendCodeEmail(newUser, authCodes.issue(newUser.id, 'verify'), 'verify').catch(() => {});
+  } else if (isOwner) {
     mailer.sendWelcomeEmail(newUser, cleanCompanyName).catch(() => {});
   }
 
@@ -384,6 +390,7 @@ const updateProfile = async (req, res) => {
 
   // Old sessions stop working after a password change; hand this device a fresh token
   if (passwordChanged) {
+    mailer.sendPasswordChangedEmail(user).catch(() => {});
     cleanUser.token = jwt.sign(
       { id: user.id, email: user.email, role: user.role, persona: user.persona || 'staff', company_id: user.company_id || '' },
       config.jwtSecret,
@@ -452,7 +459,94 @@ const adminLogin = async (req, res) => {
   );
 };
 
+
+/* ------------------------------------------------------------------ */
+/* Email codes: sign-up verification and forgot password               */
+/* ------------------------------------------------------------------ */
+
+/** Sign-up email codes are asked only when the platform switches them on and can send mail. */
+function verificationRequired() {
+  return String(process.env.REQUIRE_EMAIL_VERIFICATION || '').toLowerCase() === 'true' && mailer.isPlatformMailConfigured();
+}
+
+/** The stored account by id or email (MongoDB first, then memory), like login. */
+const findAccount = async ({ id, email }) => {
+  let user = null;
+  try {
+    if (isDbConnected() && models.User) user = await models.User.findOne(id ? { id } : { email: String(email).toLowerCase().trim() }).lean();
+  } catch {}
+  const cached = dataStore.users.find((u) => u && (id ? u.id === id : String(u.email || '').toLowerCase() === String(email).toLowerCase().trim()));
+  return user ? { ...cached, ...user } : cached || null;
+};
+/** Change fields on the account in memory and in the database. */
+const saveAccount = (user, fields) => {
+  const cached = dataStore.users.find((u) => u.id === user.id);
+  if (cached) Object.assign(cached, fields);
+  Object.assign(user, fields);
+  dbSync.saveUser({ id: user.id, email: user.email, ...fields });
+};
+
+/** POST /auth/verify-email { code } (logged in): confirm the sign-up email. */
+const verifyEmail = async (req, res) => {
+  const user = await findAccount({ id: req.user.id });
+  if (!user) return ApiResponse.error(res, 'Account not found', 404);
+  if (user.email_verified !== false) return ApiResponse.success(res, { email_verified: true }, 'Your email is already confirmed');
+  const result = authCodes.check(user.id, 'verify', req.body && req.body.code);
+  if (result !== 'ok') return ApiResponse.error(res, authCodes.MESSAGES[result], 400);
+  saveAccount(user, { email_verified: true, email_verified_at: new Date().toISOString() });
+  mailer.sendWelcomeEmail(user, user.company_name).catch(() => {});
+  return ApiResponse.success(res, { email_verified: true }, 'Email confirmed. Welcome!');
+};
+
+/** POST /auth/verify-email/resend (logged in): a new sign-up code. */
+const resendVerifyEmail = async (req, res) => {
+  const user = await findAccount({ id: req.user.id });
+  if (!user) return ApiResponse.error(res, 'Account not found', 404);
+  if (user.email_verified !== false) return ApiResponse.success(res, { email_verified: true }, 'Your email is already confirmed');
+  const wait = authCodes.waitSeconds(user.id, 'verify');
+  if (wait) return ApiResponse.error(res, `Please wait ${wait} seconds before asking for a new code.`, 429);
+  const sent = await mailer.sendCodeEmail(user, authCodes.issue(user.id, 'verify'), 'verify');
+  if (!sent.ok) { authCodes.forget(user.id, 'verify'); return ApiResponse.error(res, 'The email could not be sent right now. Please try again.', 503); }
+  return ApiResponse.success(res, { sent: true }, `A new code was sent to ${user.email}`);
+};
+
+const FORGOT_REPLY = 'If an account uses this email, a 6-digit code is on its way. Check your inbox and spam folder.';
+
+/** POST /auth/forgot-password { email }: emails a code. Same answer whether or not the account exists. */
+const forgotPassword = async (req, res) => {
+  const email = String((req.body && req.body.email) || '').toLowerCase().trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return ApiResponse.error(res, 'Enter a valid email address', 400);
+  if (!mailer.isPlatformMailConfigured()) return ApiResponse.error(res, 'Password reset by email is not available yet. Please ask your company owner or support.', 503);
+  const user = await findAccount({ email });
+  if (user && user.is_active !== false && user.id !== 'usr_super_admin' && !authCodes.waitSeconds(user.id, 'reset')) {
+    mailer.sendCodeEmail(user, authCodes.issue(user.id, 'reset'), 'reset').catch(() => {});
+  }
+  return ApiResponse.success(res, { sent: true }, FORGOT_REPLY);
+};
+
+/** POST /auth/reset-password { email, code, password }: set a new password with the emailed code. */
+const resetPassword = async (req, res) => {
+  const b = req.body || {};
+  const email = String(b.email || '').toLowerCase().trim();
+  if (typeof b.password !== 'string' || b.password.length < 6) return ApiResponse.error(res, 'The new password must be at least 6 characters long', 400);
+  if (b.password.length > 200) return ApiResponse.error(res, 'The new password is too long', 400);
+  const user = email ? await findAccount({ email }) : null;
+  if (!user || user.is_active === false) return ApiResponse.error(res, authCodes.MESSAGES.wrong, 400);
+  const result = authCodes.check(user.id, 'reset', b.code);
+  if (result !== 'ok') return ApiResponse.error(res, authCodes.MESSAGES[result], 400);
+  const salt = await bcrypt.genSalt(10);
+  // The code proved the person owns this email, so it counts as confirmed too
+  saveAccount(user, { password: await bcrypt.hash(b.password, salt), password_changed_at: new Date().toISOString(), email_verified: true });
+  mailer.sendPasswordChangedEmail(user).catch(() => {});
+  return ApiResponse.success(res, { reset: true }, 'Password changed. Log in with your new password.');
+};
+
 module.exports = {
+  verifyEmail,
+  resendVerifyEmail,
+  forgotPassword,
+  resetPassword,
+  verificationRequired,
   login,
   register,
   getProfile,
