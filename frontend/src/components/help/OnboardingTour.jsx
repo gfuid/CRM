@@ -16,6 +16,11 @@ const visibleTarget = (name) => {
     const r = el.getBoundingClientRect();
     if (r.width > 0 && r.height > 0) return el;
   }
+  // A page inside a closed sidebar group: point at the group row instead.
+  for (const el of document.querySelectorAll(`[data-tour-children~="${name}"]`)) {
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) return el;
+  }
   return null;
 };
 

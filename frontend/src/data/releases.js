@@ -15,6 +15,20 @@
  */
 export const RELEASES = [
   {
+    id: 'sidebar-grouped-menu',
+    date: '2026-12-14',
+    roles: ['owner', 'staff'],
+    title: 'Shorter side menu',
+    summary: 'Related pages now sit together in the side menu, so it fits on one screen.',
+    points: [
+      'Marketing: Email, WhatsApp, AI Calling and Social Media.',
+      'Shipping & Quotes: the shipping calculator and Quotations.',
+      'Follow-ups & Calendar: Follow up, My Days and Calendar.',
+      'Team & Activity: Activity, Outreach and Team Review.',
+      'Click a group to open or close it. The menu remembers what you left open.',
+    ],
+  },
+  {
     id: 'themes-dark-graphite-midnight',
     date: '2026-12-14',
     roles: ['owner', 'staff'],

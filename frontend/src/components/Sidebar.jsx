@@ -16,7 +16,7 @@ import {
   Mail,
   ClipboardCheck,
   LifeBuoy,
-  Ship, MessageCircle, PhoneCall, Share2, FileText
+  Ship, MessageCircle, PhoneCall, Share2, FileText, Megaphone, ChevronDown, FolderKanban, CalendarCheck
 } from 'lucide-react';
 import BrandLogo from './BrandLogo';
 import StorageMeter from './StorageMeter';
@@ -86,6 +86,79 @@ export default function Sidebar({ activeTab, setActiveTab, companyName, taskBadg
   ];
 
   const navItems = rawNavItems.filter((item) => item.visible !== false);
+  const byId = Object.fromEntries(navItems.map((it) => [it.id, it]));
+
+  // Sidebar groups: fewer top-level rows. Each group opens to show its pages.
+  const NAV_LAYOUT = [
+    'analytics',
+    'leads',
+    'tasks',
+    { group: 'daily', label: 'Follow-ups & Calendar', icon: CalendarCheck, children: ['followup', 'mydays', 'calendar'] },
+    { group: 'team', label: isStaff ? 'My Activity & Review' : 'Team & Activity', icon: FolderKanban, children: ['activity', 'outreach', 'review'] },
+    { group: 'trade', label: 'Shipping & Quotes', icon: Ship, children: ['shipping', 'quotes'] },
+    { group: 'marketing', label: 'Marketing', icon: Megaphone, pro: true, children: ['email', 'whatsapp', 'aicalls', 'social'] },
+    'support',
+  ];
+  const sections = NAV_LAYOUT.map((entry) => {
+    if (typeof entry === 'string') return byId[entry] ? { item: byId[entry] } : null;
+    const kids = entry.children.map((id) => byId[id]).filter(Boolean);
+    if (kids.length === 0) return null;
+    if (kids.length === 1) return { item: kids[0] };
+    return { ...entry, kids };
+  }).filter(Boolean);
+  const groupOf = (tab) => sections.find((sec) => sec.kids && sec.kids.some((k) => k.id === tab))?.group;
+
+  const [openGroups, setOpenGroups] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('crm_nav_open') || '[]'); } catch { return []; }
+  });
+  const saveOpen = (next) => {
+    setOpenGroups(next);
+    try { localStorage.setItem('crm_nav_open', JSON.stringify(next)); } catch {}
+  };
+  const toggleGroup = (g) => saveOpen(openGroups.includes(g) ? openGroups.filter((x) => x !== g) : [...openGroups, g]);
+  // Opening a page (from anywhere) opens its group.
+  useEffect(() => {
+    const g = groupOf(activeTab);
+    if (g && !openGroups.includes(g)) saveOpen([...openGroups, g]);
+  }, [activeTab]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const renderItem = (item, nested = false) => {
+    const Icon = item.icon;
+    const isActive = activeTab === item.id;
+    const showBadge = item.badge && taskBadgeCount > 0;
+    return (
+      <button
+        key={item.id}
+        onClick={() => setActiveTab(item.id)}
+        data-tour={`nav-${item.id}`}
+        aria-current={isActive ? 'page' : undefined}
+        className={`group relative flex items-center justify-between w-full ${nested ? 'pl-3 pr-2.5 py-1.5' : 'px-2.5 py-2'} rounded-lg text-[13px] transition-colors duration-150 cursor-pointer ${isActive
+            ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-semibold'
+            : 'text-slate-600 dark:text-slate-400 font-medium hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/60'
+          }`}
+      >
+        {isActive && <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r bg-emerald-500" />}
+        <div className="flex items-center gap-2.5">
+          <Icon
+            size={nested ? 15 : 16}
+            strokeWidth={isActive ? 2.25 : 2}
+            className={isActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 group-hover:text-slate-600'}
+          />
+          <span>{item.label}</span>
+        </div>
+
+        {showBadge ? (
+          <span className="min-w-[20px] px-1.5 py-0.5 text-[10px] font-semibold text-center text-white bg-rose-500 rounded-full">
+            {taskBadgeCount}
+          </span>
+        ) : item.pro && !nested ? (
+          <span className="px-1.5 py-0.5 text-[9px] font-semibold uppercase rounded-md bg-slate-100 text-slate-500 border border-slate-200">
+            Pro
+          </span>
+        ) : null}
+      </button>
+    );
+  };
 
   return (
     <aside className="hidden md:flex md:w-64 md:fixed md:inset-y-0 md:left-0 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 z-30 flex-col border-r border-slate-200/80 dark:border-slate-800 select-none">
@@ -116,42 +189,42 @@ export default function Sidebar({ activeTab, setActiveTab, companyName, taskBadg
         <div className="px-2.5 pt-1 pb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
           {isStaff ? 'My Workspace' : 'Sales & Operations'}
         </div>
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const isActive = activeTab === item.id;
-          const showBadge = item.badge && taskBadgeCount > 0;
-
+        {sections.map((sec) => {
+          if (sec.item) return renderItem(sec.item);
+          const Icon = sec.icon;
+          const open = openGroups.includes(sec.group);
+          const hasActive = sec.kids.some((k) => k.id === activeTab);
           return (
-            <button
-              key={item.id}
-              onClick={() => setActiveTab(item.id)}
-              data-tour={`nav-${item.id}`}
-              aria-current={isActive ? 'page' : undefined}
-              className={`group relative flex items-center justify-between w-full px-2.5 py-2 rounded-lg text-[13px] transition-colors duration-150 cursor-pointer ${isActive
-                  ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-semibold'
-                  : 'text-slate-600 dark:text-slate-400 font-medium hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/60'
-                }`}
-            >
-              {isActive && <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r bg-emerald-500" />}
-              <div className="flex items-center gap-2.5">
-                <Icon
-                  size={16}
-                  strokeWidth={isActive ? 2.25 : 2}
-                  className={isActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 group-hover:text-slate-600'}
-                />
-                <span>{item.label}</span>
-              </div>
-
-              {showBadge ? (
-                <span className="min-w-[20px] px-1.5 py-0.5 text-[10px] font-semibold text-center text-white bg-rose-500 rounded-full">
-                  {taskBadgeCount}
+            <div key={sec.group} data-nav-group={sec.group}>
+              <button
+                type="button"
+                onClick={() => toggleGroup(sec.group)}
+                aria-expanded={open}
+                data-tour-children={sec.kids.map((k) => `nav-${k.id}`).join(' ')}
+                className={`group flex items-center justify-between w-full px-2.5 py-2 rounded-lg text-[13px] transition-colors duration-150 cursor-pointer ${hasActive && !open
+                    ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-semibold'
+                    : 'text-slate-600 dark:text-slate-400 font-medium hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                  }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Icon size={16} strokeWidth={2} className={hasActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 group-hover:text-slate-600'} />
+                  <span>{sec.label}</span>
+                </div>
+                <span className="flex items-center gap-1.5">
+                  {sec.pro && (
+                    <span className="px-1.5 py-0.5 text-[9px] font-semibold uppercase rounded-md bg-slate-100 text-slate-500 border border-slate-200">
+                      Pro
+                    </span>
+                  )}
+                  <ChevronDown size={14} className={`text-slate-400 transition-transform duration-200 ${open ? '' : '-rotate-90'}`} />
                 </span>
-              ) : item.pro ? (
-                <span className="px-1.5 py-0.5 text-[9px] font-semibold uppercase rounded-md bg-slate-100 text-slate-500 border border-slate-200">
-                  Pro
-                </span>
-              ) : null}
-            </button>
+              </button>
+              {open && (
+                <div className="ml-[17px] pl-2 border-l border-slate-200 dark:border-slate-800 space-y-0.5 my-0.5">
+                  {sec.kids.map((k) => renderItem(k, true))}
+                </div>
+              )}
+            </div>
           );
         })}
 
