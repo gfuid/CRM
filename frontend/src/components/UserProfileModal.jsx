@@ -14,6 +14,7 @@ import {
   Globe,
   Sun,
   Moon,
+  MoonStar,
   Lock,
   Edit3,
   Save,
@@ -547,44 +548,34 @@ export default function UserProfileModal({ isOpen, onClose }) {
               {/* Theme Settings */}
               <div>
                 <h3 className="text-sm font-extrabold text-slate-800 dark:text-slate-200 mb-2">
-                  Appearance & Dark Mode
+                  Appearance
                 </h3>
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setTheme('light')}
-                    className={`p-3.5 rounded-xl border flex items-center gap-3 transition-all cursor-pointer ${
-                      theme === 'light'
-                        ? 'bg-amber-50/50 border-amber-400 text-amber-900 font-bold ring-2 ring-amber-400/20'
-                        : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    <div className="w-8 h-8 rounded-lg bg-amber-100 flex items-center justify-center text-amber-600">
-                      <Sun size={18} />
-                    </div>
-                    <div className="text-left">
-                      <span className="text-xs font-bold block">Light Mode</span>
-                      <span className="text-[10px] text-slate-400">Crisp daytime theme</span>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setTheme('dark')}
-                    className={`p-3.5 rounded-xl border flex items-center gap-3 transition-all cursor-pointer ${
-                      theme === 'dark'
-                        ? 'bg-emerald-950/40 border-emerald-500 text-emerald-300 font-bold ring-2 ring-emerald-500/20'
-                        : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    <div className="w-8 h-8 rounded-lg bg-slate-800 flex items-center justify-center text-emerald-400">
-                      <Moon size={18} />
-                    </div>
-                    <div className="text-left">
-                      <span className="text-xs font-bold block">Dark Mode</span>
-                      <span className="text-[10px] text-slate-400">Low-glare night theme</span>
-                    </div>
-                  </button>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3" data-theme-choices>
+                  {[
+                    { id: 'light', label: 'Light', hint: 'Crisp daytime theme', Icon: Sun, swatch: 'bg-amber-100 text-amber-600' },
+                    { id: 'dark', label: 'Dark', hint: 'Graphite, low glare', Icon: Moon, swatch: 'text-emerald-400', swatchStyle: { background: '#131316' } },
+                    { id: 'midnight', label: 'Midnight', hint: 'Deep blue for late nights', Icon: MoonStar, swatch: 'text-sky-300', swatchStyle: { background: '#0c1427' } },
+                  ].map(({ id, label, hint, Icon, swatch, swatchStyle }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setTheme(id)}
+                      aria-pressed={theme === id}
+                      className={`p-3.5 rounded-xl border flex items-center gap-3 transition-all cursor-pointer ${
+                        theme === id
+                          ? 'border-emerald-500 font-bold ring-2 ring-emerald-500/20 bg-emerald-50 text-emerald-800'
+                          : 'bg-slate-50 border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      <div className={`w-8 h-8 shrink-0 rounded-lg flex items-center justify-center ${swatch}`} style={swatchStyle}>
+                        <Icon size={18} />
+                      </div>
+                      <div className="text-left">
+                        <span className="text-xs font-bold block">{label}</span>
+                        <span className="text-[10px] text-slate-400">{hint}</span>
+                      </div>
+                    </button>
+                  ))}
                 </div>
               </div>
 

@@ -3,12 +3,12 @@ import { avatarSrc, avatarFallback } from '../data/avatars';
 import BrandLogo from './BrandLogo';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { LogOut, UserPlus, Sun, Moon } from 'lucide-react';
+import { LogOut, UserPlus, Sun, Moon, MoonStar } from 'lucide-react';
 import UserProfileModal from './UserProfileModal';
 
 export default function MobileTopHeader({ companyName, onOpenStaffModal }) {
   const { profile, signOut, isOwner } = useAuth();
-  const { theme, toggleTheme } = useTheme();
+  const { toggleTheme, nextTheme } = useTheme();
   const [profileOpen, setProfileOpen] = useState(false);
 
   return (
@@ -45,10 +45,13 @@ export default function MobileTopHeader({ companyName, onOpenStaffModal }) {
             <button
               onClick={toggleTheme}
               className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-              title="Toggle Light / Dark Mode"
+              title={`Switch to ${nextTheme === 'midnight' ? 'Midnight' : nextTheme === 'dark' ? 'Dark' : 'Light'} theme`}
+              aria-label="Change theme"
             >
-              {theme === 'dark' ? (
+              {nextTheme === 'light' ? (
                 <Sun size={15} className="text-amber-400" />
+              ) : nextTheme === 'midnight' ? (
+                <MoonStar size={15} className="text-sky-300" />
               ) : (
                 <Moon size={15} className="text-slate-600" />
               )}

@@ -15,6 +15,18 @@
  */
 export const RELEASES = [
   {
+    id: 'themes-dark-graphite-midnight',
+    date: '2026-12-14',
+    roles: ['owner', 'staff'],
+    title: 'New Dark look and a Midnight theme',
+    summary: 'Dark mode is calmer and cleaner, and there is a new deep-blue Midnight theme.',
+    points: [
+      'The moon / sun button at the top steps through Light → Dark → Midnight.',
+      'Or pick one in your profile → Preferences & Security → Appearance.',
+      'Tables, filters, badges and pop-ups no longer show bright white patches in the dark themes.',
+    ],
+  },
+  {
     id: 'calculator-currency-boxes-google-rate',
     date: '2026-12-13',
     roles: ['owner', 'staff'],

@@ -11,6 +11,7 @@ import {
   LogOut,
   Sun,
   Moon,
+  MoonStar,
   User as UserIcon,
   Calculator,
 } from 'lucide-react';
@@ -31,7 +32,7 @@ export default function TopBar({
   onCustomizeWidget: customOnCustomize,
 }) {
   const { profile, user, signOut, isOwner } = useAuth();
-  const { theme, toggleTheme } = useTheme();
+  const { toggleTheme, nextTheme } = useTheme();
 
   // Interactive Modal States
   const [profileOpen, setProfileOpen] = useState(false);
@@ -157,11 +158,14 @@ export default function TopBar({
             <button
               onClick={toggleTheme}
               className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-amber-500 dark:hover:text-amber-300 transition-colors cursor-pointer"
-              title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-              aria-label="Toggle theme"
+              title={`Switch to ${nextTheme === 'midnight' ? 'Midnight' : nextTheme === 'dark' ? 'Dark' : 'Light'} theme`}
+              aria-label="Change theme"
+              data-theme-toggle
             >
-              {theme === 'dark' ? (
+              {nextTheme === 'light' ? (
                 <Sun size={16} className="text-amber-400 transition-transform rotate-0 hover:rotate-45" />
+              ) : nextTheme === 'midnight' ? (
+                <MoonStar size={16} className="text-sky-300 transition-transform -rotate-12 hover:rotate-0" />
               ) : (
                 <Moon size={16} className="text-slate-600 transition-transform -rotate-12 hover:rotate-0" />
               )}
