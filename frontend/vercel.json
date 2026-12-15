@@ -54,6 +54,14 @@
       "destination": "/refund.html"
     },
     {
+      "source": "/pricing",
+      "destination": "/pricing.html"
+    },
+    {
+      "source": "/plans",
+      "destination": "/pricing.html"
+    },
+    {
       "source": "/contact",
       "destination": "/contact.html"
     },
