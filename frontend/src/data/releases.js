@@ -15,6 +15,17 @@
  */
 export const RELEASES = [
   {
+    id: 'calculator-enter-next-box',
+    date: '2026-12-20',
+    roles: ['owner', 'staff'],
+    title: 'Enter moves to the next box in the calculator',
+    summary: 'In the export price calculator, press Enter to jump to the next box, like a spreadsheet.',
+    points: [
+      'Enter goes to the next box and selects its number, so you can type straight over it.',
+      'Shift + Enter goes back one box.',
+    ],
+  },
+  {
     id: 'sidebar-grouped-menu',
     date: '2026-12-14',
     roles: ['owner', 'staff'],

@@ -496,6 +496,26 @@ function ConverterRows({ sheet, setSheet, autoRate = false }) {
   );
 }
 
+/** Enter in a calculator box moves to the next box, like a spreadsheet (Shift+Enter goes back). */
+const enterToNext = (e) => {
+  if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+  const el = e.target;
+  if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement)) return;
+  const boxes = [...e.currentTarget.querySelectorAll('input, select')].filter(
+    (x) => !x.disabled && !x.readOnly && x.type !== 'hidden' && x.offsetParent !== null,
+  );
+  const i = boxes.indexOf(el);
+  if (i < 0) return;
+  e.preventDefault();
+  const next = boxes[i + (e.shiftKey ? -1 : 1)];
+  if (next) {
+    next.focus();
+    if (next instanceof HTMLInputElement) next.select();
+  } else {
+    el.blur();
+  }
+};
+
 function SheetCalculator({ sheet, setSheet, r }) {
   const set = (patch) => setSheet((s) => ({ ...s, ...patch }));
   const setIn = (key, patch) => setSheet((s) => ({ ...s, [key]: { ...(s[key] || {}), ...patch } }));
@@ -516,7 +536,7 @@ function SheetCalculator({ sheet, setSheet, r }) {
     );
   };
   return (
-    <div data-big-calculator>
+    <div data-big-calculator onKeyDown={enterToNext}>
       <table className="w-full border-collapse text-sm text-slate-900 dark:text-slate-100">
         <thead>
           <tr>
@@ -658,7 +678,7 @@ function CustomCalculator({ calc }) {
     </tr>
   );
   return (
-    <div data-custom-calculator={calc.name}>
+    <div data-custom-calculator={calc.name} onKeyDown={enterToNext}>
       {calc.description && <p className="text-xs text-slate-500 mb-2">{calc.description}</p>}
       <table className="w-full border-collapse text-sm text-slate-900 dark:text-slate-100">
         <thead>
