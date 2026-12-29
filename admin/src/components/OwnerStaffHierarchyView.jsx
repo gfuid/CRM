@@ -207,10 +207,10 @@ export default function OwnerStaffHierarchyView({
             {/* 1. PRIMARY OWNER ROW (Always Visible) */}
             <div
               onClick={() => toggleExpand(owner.id)}
-              className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 cursor-pointer hover:bg-slate-50/70 transition-colors"
+              className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 cursor-pointer hover:bg-slate-50/70 transition-colors"
             >
               {/* Owner Identity */}
-              <div className="flex items-center gap-3.5 min-w-0">
+              <div className="flex items-center gap-3.5 min-w-0 flex-1 basis-[280px]">
                 <button
                   type="button"
                   onClick={(e) => {
@@ -235,16 +235,16 @@ export default function OwnerStaffHierarchyView({
                   </div>
                 </div>
 
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="font-black text-slate-900 text-sm sm:text-base tracking-tight truncate m-0">
+                    <h3 className="font-black text-slate-900 text-sm sm:text-base tracking-tight m-0 break-words">
                       {owner.name}
                     </h3>
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300 whitespace-nowrap">
                       <Crown size={10} /> Business Owner
                     </span>
                     <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${
                         owner.is_active
                           ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                           : 'bg-slate-100 text-slate-500'
@@ -258,9 +258,9 @@ export default function OwnerStaffHierarchyView({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500 font-medium mt-1">
-                    <span className="flex items-center gap-1 truncate text-slate-700 font-semibold">
-                      <Mail size={12} className="text-slate-400" />
-                      {owner.email}
+                    <span className="flex items-center gap-1 min-w-0 max-w-full text-slate-700 font-semibold">
+                      <Mail size={12} className="text-slate-400 shrink-0" />
+                      <span className="truncate">{owner.email}</span>
                     </span>
                     {owner.phone && (
                       <span className="flex items-center gap-1 text-slate-400">
@@ -278,7 +278,7 @@ export default function OwnerStaffHierarchyView({
               {/* Owner Staff Counting & Quota Badhane Ka Control (Direct Buttons) */}
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="flex flex-wrap items-center justify-between lg:justify-end gap-3 pt-3 lg:pt-0 border-t lg:border-t-0 border-slate-100"
+                className="flex flex-wrap items-center justify-end gap-2 ml-auto"
               >
                 {/* Staff Count Badge */}
                 <div className="flex items-center gap-2">
@@ -334,7 +334,7 @@ export default function OwnerStaffHierarchyView({
 
                 {/* Quota Usage Pill */}
                 <span
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold border whitespace-nowrap ${
                     isQuotaFull
                       ? 'bg-rose-50 text-rose-700 border-rose-200 font-extrabold'
                       : 'bg-emerald-50 text-emerald-700 border-emerald-200'
@@ -406,6 +406,7 @@ export default function OwnerStaffHierarchyView({
                 </div>
 
                 {/* Row 2: premium features as on / off switches, Row 3: account actions */}
+                {(onToggleFeature || onResetPassword || onChangeEmail || onMoveOwner) && (
                 <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl bg-white border border-slate-200 px-3 py-2">
                   {onToggleFeature && (
                     <div className="flex flex-wrap items-center gap-1.5" data-premium-switches>
@@ -449,6 +450,7 @@ export default function OwnerStaffHierarchyView({
                     )}
                   </div>
                 </div>
+                )}
 
                 {/* If Owner has 0 Staff */}
                 {staff.length === 0 ? (
@@ -462,12 +464,11 @@ export default function OwnerStaffHierarchyView({
                   </div>
                 ) : (
                   /* Staff Members Sub-Table */
-                  <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
+                  <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-2xs" data-staff-table>
                     <table className="w-full text-left text-xs">
                       <thead>
                         <tr className="border-b border-slate-100 text-slate-400 uppercase tracking-wider font-extrabold text-[10px] bg-slate-50/50">
-                          <th className="py-2.5 pl-3">Employee Name</th>
-                          <th className="py-2.5">Email</th>
+                          <th className="py-2.5 pl-3">Staff member</th>
                           <th className="py-2.5">Role</th>
                           <th className="py-2.5">Department</th>
                           <th className="py-2.5">Status</th>
@@ -477,26 +478,22 @@ export default function OwnerStaffHierarchyView({
                       <tbody className="divide-y divide-slate-100">
                         {staff.map((emp) => (
                           <tr key={emp.id} className="hover:bg-slate-50/60 transition-colors">
-                            <td className="py-2.5 pl-3">
-                              <div className="flex items-center gap-2.5">
+                            <td className="py-2.5 pl-3 pr-3">
+                              <div className="flex items-center gap-2.5 min-w-[180px]">
                                 <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-800 font-extrabold flex items-center justify-center text-xs shrink-0 border border-emerald-200">
                                   {emp.name ? emp.name.charAt(0).toUpperCase() : 'S'}
                                 </div>
-                                <div>
-                                  <div className="font-bold text-slate-900">{emp.name}</div>
-                                  <div className="text-[10px] text-slate-400">ID: {emp.id}</div>
+                                <div className="min-w-0" title={`ID: ${emp.id}`}>
+                                  <div className="font-bold text-slate-900 truncate">{emp.name}</div>
+                                  <div className="flex items-center gap-1 text-[11px] text-slate-500 min-w-0">
+                                    <Mail size={11} className="text-slate-400 shrink-0" />
+                                    <span className="truncate max-w-[220px]">{emp.email}</span>
+                                  </div>
                                 </div>
                               </div>
                             </td>
 
-                            <td className="py-2.5 font-medium text-slate-700">
-                              <div className="flex items-center gap-1">
-                                <Mail size={12} className="text-slate-400" />
-                                <span>{emp.email}</span>
-                              </div>
-                            </td>
-
-                            <td className="py-2.5">
+                            <td className="py-2.5 pr-3">
                               <select
                                 value={emp.role || 'agent'}
                                 onChange={(e) => onUpdateRole(emp.id, e.target.value)}
@@ -509,13 +506,13 @@ export default function OwnerStaffHierarchyView({
                               </select>
                             </td>
 
-                            <td className="py-2.5 text-slate-500 font-medium">
+                            <td className="py-2.5 pr-3 text-slate-500 font-medium min-w-[120px]">
                               {emp.department || 'Commodity Sales'}
                             </td>
 
-                            <td className="py-2.5">
+                            <td className="py-2.5 pr-3">
                               <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${
                                   emp.is_active
                                     ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                                     : 'bg-slate-100 text-slate-500'
@@ -530,11 +527,12 @@ export default function OwnerStaffHierarchyView({
                               </span>
                             </td>
 
-                            <td className="py-2.5 text-right pr-3">
+                            <td className="py-2.5 pr-3">
+                              <div className="flex flex-wrap justify-end gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => onToggleStatus(emp.id)}
-                                className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer ${
+                                className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer whitespace-nowrap ${
                                   emp.is_active
                                     ? 'border-slate-200 text-slate-600 hover:bg-slate-100'
                                     : 'border-emerald-200 text-emerald-700 bg-emerald-50 hover:bg-emerald-100'
@@ -546,7 +544,7 @@ export default function OwnerStaffHierarchyView({
                                 <button
                                   type="button"
                                   onClick={() => onResetPassword(emp)}
-                                  className="ml-1.5 px-2.5 py-1 rounded-lg text-[10px] font-bold border border-slate-200 text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer inline-flex items-center gap-1"
+                                  className="px-2.5 py-1 rounded-lg whitespace-nowrap text-[10px] font-bold border border-slate-200 text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer inline-flex items-center gap-1"
                                   title="Set a new password for this staff member"
                                 >
                                   <Lock size={10} />
@@ -557,7 +555,7 @@ export default function OwnerStaffHierarchyView({
                                 <button
                                   type="button"
                                   onClick={() => changeEmail(emp)}
-                                  className="ml-1.5 px-2.5 py-1 rounded-lg text-[10px] font-bold border border-slate-200 text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer inline-flex items-center gap-1"
+                                  className="px-2.5 py-1 rounded-lg whitespace-nowrap text-[10px] font-bold border border-slate-200 text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer inline-flex items-center gap-1"
                                   title="Change this staff member's login email"
                                 >
                                   <AtSign size={10} />
@@ -568,13 +566,14 @@ export default function OwnerStaffHierarchyView({
                                 <button
                                   type="button"
                                   onClick={() => deleteStaff(emp, owner)}
-                                  className="ml-1.5 px-2.5 py-1 rounded-lg text-[10px] font-bold border border-rose-200 text-rose-700 bg-rose-50 hover:bg-rose-100 transition-colors cursor-pointer inline-flex items-center gap-1"
+                                  className="px-2.5 py-1 rounded-lg whitespace-nowrap text-[10px] font-bold border border-rose-200 text-rose-700 bg-rose-50 hover:bg-rose-100 transition-colors cursor-pointer inline-flex items-center gap-1"
                                   title="Delete this staff member"
                                 >
                                   <Trash2 size={10} />
                                   <span>Delete</span>
                                 </button>
                               )}
+                              </div>
                             </td>
                           </tr>
                         ))}
