@@ -12,6 +12,7 @@
  *   cta     optional button text that opens `tab`
  *   points  short bullet points; or { owner: [...], staff: [...] } when owners and staff get different text
  *   popup   optional: true = also show it once in a popup after login (only for a really big change)
+ *   video   optional: file name of a built-in help video (public/videos/help/<video>.mp4), shown as a player in the note
  */
 export const RELEASES = [
   {
@@ -28,7 +29,10 @@ export const RELEASES = [
       'A late balance sends a daily bell notification to the person handling the lead and the owner, until it is paid.',
       'Analytics shows “Payments due from buyers”: total balance per currency and the late payments.',
       'The owner and the person the lead is given to can update it; only the owner can delete a payment.',
+      'New to it? Watch the short video below, or later in Help & Support → Videos.',
     ],
+    video: 'order-payment',
+    popup: true,
   },
   {
     id: 'lead-sources-indiamart-tradeindia-webhook',

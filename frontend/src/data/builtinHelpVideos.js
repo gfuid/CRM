@@ -93,6 +93,10 @@ export const BUILTIN_HELP_VIDEOS = [
     title: 'Run an AI call campaign and see who is interested',
     description: 'Choose buyers by tag, start calling, then see interested / call back / not interested, the summary, transcript and recording.',
     keywords: ['ai call', 'campaign', 'interested', 'recording', 'transcript', 'call back', 'result', 'calls', 'cost'] },
+  { id: 'hv-order-payment', file: 'order-payment', order: 23, section: 'Order & payment', audience: 'everyone', duration: '2:17',
+    title: 'Track a won order: advance, balance and late payments',
+    description: 'Inside a Closed Won lead: order value, status, balance due date, adding payments, late reminders and the Payments due card on Analytics.',
+    keywords: ['order', 'payment', 'advance', 'balance', 'due', 'late', 'paid', 'won', 'invoice', 'received', 'outstanding', 'baaki', 'paisa'] },
 ].map((v) => ({
   ...v,
   url: `/videos/help/${v.file}.mp4`,

@@ -20,6 +20,10 @@ function ReleaseCard({ r, isOwner, onOpen, compact = false }) {
           {points.map((p) => <li key={p} className="flex gap-1.5 text-xs text-slate-600 dark:text-slate-300"><Check size={13} className="text-emerald-600 shrink-0 mt-px" /><span>{p}</span></li>)}
         </ul>
       )}
+      {r.video && (
+        <video className="mt-3 w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-black" controls preload="none" playsInline
+          poster={`/videos/help/${r.video}.jpg`} src={`/videos/help/${r.video}.mp4`} aria-label={`How-to video: ${r.title}`} />
+      )}
       {r.tab && r.cta && onOpen && (
         <button onClick={() => onOpen(r)} className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer">
           {r.cta} <ArrowRight size={13} />
