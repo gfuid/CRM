@@ -293,6 +293,29 @@ export const HELP_SECTIONS = [
     ],
   },
   {
+    id: 'orders',
+    tab: 'leads',
+    title: 'Order & payment (after a deal is won)',
+    roles: ['owner', 'staff'],
+    summary: 'Track the order value, advance and balance payments of a won deal inside the lead, with a reminder when the balance is late.',
+    how: [
+      'Move a lead to Closed Won and open it: the “Order & payment” box appears.',
+      'Save the order value, currency, status (PI sent, Advance received, In production, Shipped, Paid) and the date the balance is due. If the lead has a proforma or quotation, its total is filled in.',
+      'Click “Add payment” for every amount that comes in, with its date and a note. The box shows received, balance and % paid.',
+      'When the balance is past its due date, the person handling the lead and the owner get one bell notification a day until it is paid or the date is changed.',
+      'Analytics shows “Payments due from buyers”: the balance per currency and the list of late payments.',
+    ],
+    steps: [
+      'Open the won lead → Order & payment → enter the value and the balance due date → Save order.',
+      'Money received? Click Add payment, enter the amount and date → Add.',
+    ],
+    issues: [
+      { q: 'I cannot change the currency', a: 'The currency is fixed once a payment is added. Ask the owner to delete the payments first, then change it.' },
+      { q: 'I cannot add a payment', a: 'Only the owner and the staff member the lead is given to can update its order.' },
+      { q: 'A payment was entered wrongly', a: 'The owner can delete it with the bin icon next to the payment, then add it again.' },
+    ],
+  },
+  {
     id: 'support',
     tab: 'support',
     title: 'Help, AI assistant & tickets',

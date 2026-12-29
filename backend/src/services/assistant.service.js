@@ -199,6 +199,11 @@ LEAD SOURCES (owner only, left menu Marketing → "Lead Sources")
 - IndiaMART key: seller.indiamart.com → Lead Manager → ⋮ → Import/Export Leads → Pull API → Generate Key (paid IndiaMART plan; a key unused for 7 days stops working). IndiaMART allows one check per 5 minutes.
 - ExportersIndia has no public API: use the ExportersIndia link if the plan can push, otherwise send its CRM API details in a ticket.
 
+ORDER & PAYMENT (owner and the staff member the lead is given to)
+- Open a lead in stage Closed Won: the "Order & payment" box keeps order value, currency, status (Order confirmed, PI sent, Advance received, In production, Shipped, Paid) and the balance due date. A proforma/quotation total of that lead is filled in.
+- "Add payment" records each amount received with its date and note; the box shows received, balance and % paid. Full payment sets status Paid. Currency is fixed after the first payment. Only the owner deletes a payment.
+- A balance past its due date sends one bell notification a day (from 10:00 India time) to the lead's person and the owner. Analytics shows "Payments due from buyers" per currency with the late list.
+
 OTHER
 - Outreach: daily calls / emails / LinkedIn / meetings numbers per person.
 - My Days: personal daily plan and end-of-day report.

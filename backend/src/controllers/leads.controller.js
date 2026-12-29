@@ -116,6 +116,7 @@ const SERVER_MANAGED_FIELDS = [
   'createdAt', 'updatedAt', 'previous_remarks', 'agent_name', 'agent_avatar', 'activities', 'tasks',
   'follow_up_status', 'follow_up_badge', 'email_unsubscribed', 'last_edited_by', 'last_edited_at',
   'allow_duplicate', 'last_contact_at', 'last_contact_type', 'days_since_contact', 'no_contact_alert',
+  'order', // Order & Payment has its own routes (/orders)
 ];
 // What a staff member may change on their own lead: only add today's discussion and plan the next step.
 const STAFF_APPEND_FIELDS = ['today_remarks', 'next_follow_up_action', 'follow_up_date', 'follow_up_time', 'notes', 'stage'];

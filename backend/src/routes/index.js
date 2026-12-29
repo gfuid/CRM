@@ -37,6 +37,7 @@ router.use('/documents', require('./documents.routes'));
 router.use('/push', require('./push.routes'));
 router.use('/calendar', require('./calendar.routes'));
 router.use('/lead-sources', require('./leadSources.routes'));
+router.use('/orders', require('./orders.routes'));
 router.use('/avatars', require('./avatar.routes'));
 router.use('/docs', docsRoutes);
 

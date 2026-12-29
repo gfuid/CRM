@@ -7,6 +7,7 @@ import PhoneInputWithCountry from '../components/PhoneInputWithCountry';
 import LeadEmailHistory from '../components/email/LeadEmailHistory';
 import { LeadAiCalls } from './AiCalling';
 import { LeadDocuments } from './Quotations';
+import LeadOrder from '../components/LeadOrder';
 import BulkImportModal from '../components/BulkImportModal';
 import CountryFlag from '../components/CountryFlag';
 import { parsePhoneNumber } from '../data/countryCodes';
@@ -1689,6 +1690,8 @@ export default function Leads() {
       {isOwner && <LeadEmailHistory leadId={lead.id} />}
       {isOwner && <LeadAiCalls leadId={lead.id} />}
       {(isOwner || profile?.permissions?.quotations === true) && <LeadDocuments leadId={lead.id} />}
+      {/* Order & payment: once the deal is won (or an order was already saved) */}
+      {(String(lead.stage || lead.status || '').toLowerCase() === 'closed won' || lead.order) && <LeadOrder leadId={lead.id} />}
 
       {/* Activity History Timeline */}
       {history.length > 0 && (

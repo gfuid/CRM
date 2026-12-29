@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import PaymentsDueCard from '../components/PaymentsDueCard';
 import {
   Users,
   TrendingUp,
@@ -911,6 +912,9 @@ export default function Analytics() {
           </button>
         </div>
       )}
+
+      {/* Money still to come from won orders (hidden until an order exists) */}
+      {viewMode === 'insights' && <PaymentsDueCard />}
 
       {/* VIEW MODE 1: INTERACTIVE MONTHLY CALENDAR GRID */}
       {viewMode === 'calendar' && (

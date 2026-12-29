@@ -15,6 +15,22 @@
  */
 export const RELEASES = [
   {
+    id: 'order-payment-tracker',
+    date: '2026-12-29',
+    roles: ['owner', 'staff'],
+    tab: 'leads',
+    cta: 'Open Leads',
+    title: 'Order & payment tracker for won deals',
+    summary: 'Open a lead marked Closed Won: a new “Order & payment” box keeps the order value, the money received and the balance still due.',
+    points: [
+      'Save the order value, currency, status and the date the balance is due. A proforma’s total is filled in for you.',
+      'Add each payment (advance, balance) with its date; the CRM shows what is received and what is still due.',
+      'A late balance sends a daily bell notification to the person handling the lead and the owner, until it is paid.',
+      'Analytics shows “Payments due from buyers”: total balance per currency and the late payments.',
+      'The owner and the person the lead is given to can update it; only the owner can delete a payment.',
+    ],
+  },
+  {
     id: 'lead-sources-indiamart-tradeindia-webhook',
     date: '2026-12-29',
     roles: ['owner'],

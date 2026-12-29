@@ -49,6 +49,11 @@ const startServer = async () => {
     require('./src/controllers/leadSources.controller').startLeadSourcesPoller();
   }
 
+  // Late payment reminders for won orders (once a day per order, from 10:00 India time)
+  if (process.env.PAYMENT_REMINDERS_DISABLED !== 'true') {
+    require('./src/controllers/orders.controller').startPaymentReminders();
+  }
+
   // Refreshes the Google / Outlook calendars people connected (every 15 minutes)
   if (process.env.CALENDAR_SYNC_DISABLED !== 'true') {
     require('./src/controllers/calendar.controller').startCalendarSync();
