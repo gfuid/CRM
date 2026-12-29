@@ -270,7 +270,7 @@ export const HELP_SECTIONS = [
     roles: ['owner'],
     summary: 'Buyer enquiries from IndiaMART, TradeIndia, your website and other tools become leads automatically, with a follow-up for today.',
     how: [
-      'Only the owner sets this up. Open Lead Sources in the left menu (on phone: More → Lead Sources).',
+      'Only the owner sets this up. Open Marketing → Lead Sources in the left menu (on phone: More → Lead Sources).',
       'IndiaMART: paste your CRM key (checked every 6 minutes), or use the instant Push link. Both need a paid IndiaMART seller plan.',
       'TradeIndia (beta): paste the API link from My Inquiry API. Checked every 15 minutes.',
       'Any other tool (website form, Google Ads lead form, Pabbly, Zapier, Justdial): send new leads to your private lead link.',

@@ -44,13 +44,13 @@ export default function MobileTabBar({
   const primaryTabs = rawPrimaryTabs.filter((t) => t.visible !== false);
 
   const secondaryTabs = [
-    { id: 'sources', label: 'Lead Sources', icon: Globe, desc: 'IndiaMART, TradeIndia, website and other tools', visible: isOwner },
     { id: 'activity', label: 'Activity Logs', icon: LayoutGrid, desc: 'Audit trail of trade updates' },
     { id: 'outreach', label: 'Outreach Matrix', icon: Table, desc: 'Touchpoint conversions' },
     { id: 'calendar', label: isOwner ? 'Team Calendar' : 'My Calendar', icon: CalendarDays, desc: isOwner ? 'The whole team schedule in one calendar' : 'Your tasks, follow-ups and Google Calendar' },
     { id: 'mydays', label: 'My Days Worklog', icon: Calendar, desc: 'Daily work timeline' },
     { id: 'review', label: isOwner ? 'Team Review' : 'My Performance', icon: ClipboardCheck, desc: 'Tasks, follow-ups and remarks per person' },
     { id: 'shipping', label: 'Shipping & Costing', icon: Ship, desc: 'Cost sheets, quotations and shipment tasks' },
+    { id: 'sources', label: 'Lead Sources', icon: Globe, desc: 'IndiaMART, TradeIndia, website and other tools', visible: isOwner },
     { id: 'email', label: 'Email Marketing', icon: Mail, desc: 'Premium: campaigns to tagged leads', visible: isOwner },
     { id: 'whatsapp', label: isOwner ? 'WhatsApp Marketing' : 'WhatsApp Chats', icon: MessageCircle, desc: isOwner ? 'Premium: templates, broadcasts and chats' : 'Answer buyers on the company WhatsApp', visible: isOwner || userPerms.whatsapp_inbox === true },
     { id: 'aicalls', label: 'AI Calling', icon: PhoneCall, desc: 'Premium: AI sales calls to buyers', visible: isOwner },

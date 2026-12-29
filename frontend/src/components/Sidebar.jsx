@@ -93,12 +93,11 @@ export default function Sidebar({ activeTab, setActiveTab, companyName, taskBadg
   const NAV_LAYOUT = [
     'analytics',
     'leads',
-    'sources',
     'tasks',
     { group: 'daily', label: 'Follow-ups & Calendar', icon: CalendarCheck, children: ['followup', 'mydays', 'calendar'] },
     { group: 'team', label: isStaff ? 'My Activity & Review' : 'Team & Activity', icon: FolderKanban, children: ['activity', 'outreach', 'review'] },
     { group: 'trade', label: 'Shipping & Quotes', icon: Ship, children: ['shipping', 'quotes'] },
-    { group: 'marketing', label: 'Marketing', icon: Megaphone, pro: true, children: ['email', 'whatsapp', 'aicalls', 'social'] },
+    { group: 'marketing', label: 'Marketing', icon: Megaphone, pro: true, children: ['sources', 'email', 'whatsapp', 'aicalls', 'social'] },
     'support',
   ];
   const sections = NAV_LAYOUT.map((entry) => {
