@@ -20,6 +20,7 @@ export const canSeeTab = (isStaff, perms, tab) => {
   if (tab === 'aicalls') return false;
   if (tab === 'social') return p.social_media === true;
   if (tab === 'quotes') return p.quotations === true;
+  if (tab === 'sources') return false;
   return true;
 };
 
@@ -260,6 +261,35 @@ export const HELP_SECTIONS = [
       { q: 'A picture will not upload', a: 'Use JPG, PNG, GIF or WebP. Photos are shrunk automatically; GIFs must be under 185 KB. If storage is full, delete old templates or ask the admin for more storage.' },
       { q: 'My scheduled campaign did not go', a: 'Open the Campaigns tab: the reason is shown under the campaign (for example the email connection stopped working). Fix it in Sender setup, then press Send now.' },
       { q: 'Emails land in Spam', a: 'Send to buyers who know you, keep the speed at 10–20 per minute, avoid ALL CAPS subjects, and use a company mailbox with your own domain for large lists.' },
+    ],
+  },
+  {
+    id: 'sources',
+    tab: 'sources',
+    title: 'Lead Sources (IndiaMART, TradeIndia, website)',
+    roles: ['owner'],
+    summary: 'Buyer enquiries from IndiaMART, TradeIndia, your website and other tools become leads automatically, with a follow-up for today.',
+    how: [
+      'Only the owner sets this up. Open Lead Sources in the left menu (on phone: More → Lead Sources).',
+      'IndiaMART: paste your CRM key (checked every 6 minutes), or use the instant Push link. Both need a paid IndiaMART seller plan.',
+      'TradeIndia (beta): paste the API link from My Inquiry API. Checked every 15 minutes.',
+      'Any other tool (website form, Google Ads lead form, Pabbly, Zapier, Justdial): send new leads to your private lead link.',
+      'Each new lead has the portal as its source, the buyer’s message as the first remark and a follow-up for today. The person you chose gets a bell notification.',
+      'If the buyer’s phone or email is already in your CRM, the enquiry is added as a remark to that lead instead of creating a duplicate.',
+      '“Leads by source” shows how many leads each source brought and how many were won.',
+    ],
+    steps: [
+      'Choose who gets the new leads: you, one team member, or staff taking turns.',
+      'IndiaMART: seller.indiamart.com → Lead Manager → ⋮ → Import/Export Leads → Pull API → Generate Key. Paste it and click Connect, then Fetch now.',
+      'TradeIndia: My Profile → Inquiries & Contacts → My Inquiry API. Copy the API link, paste it and click Connect.',
+      'Website or other tools: copy your private lead link and paste it as the webhook / “send to URL” in that tool. Click “Send a test lead” to see one arrive.',
+    ],
+    issues: [
+      { q: 'IndiaMART says the key is not accepted', a: 'IndiaMART stops a key that is not used for 7 days, and a new key replaces the old one. Generate a new key in Lead Manager and paste it again.' },
+      { q: '“IndiaMART allows one check every 5 minutes”', a: 'This is IndiaMART’s rule. Wait a few minutes; the CRM checks by itself every 6 minutes anyway.' },
+      { q: 'No “Pull API” or “Push API” in IndiaMART', a: 'These are only for paid IndiaMART seller plans. Ask your IndiaMART account manager to enable the CRM integration.' },
+      { q: 'ExportersIndia', a: 'ExportersIndia does not publish its lead API. If your plan can send enquiries to a link, use the ExportersIndia link shown on the page. Otherwise get the CRM API details from ExportersIndia support and send them to us in a ticket.' },
+      { q: 'Someone got my lead link', a: 'Click “Make a new link”. The old link stops working; paste the new one in your tools (and in IndiaMART Push).' },
     ],
   },
   {

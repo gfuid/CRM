@@ -4,6 +4,7 @@ const mongoose = require('mongoose');
  * WhatsApp marketing records of a company, one document each:
  *   kind = settings | template | media | campaign | message | contact | rule (WhatsApp)
  *        | ai_settings | ai_campaign | ai_call (AI Calling)
+ *        | lead_sources (Lead Sources: portal keys, webhook link, import log)
  * Kept in one collection so a company's WhatsApp and AI-call data is easy to back up and delete together.
  */
 const waRecordSchema = new mongoose.Schema(

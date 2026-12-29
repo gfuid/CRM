@@ -15,6 +15,23 @@
  */
 export const RELEASES = [
   {
+    id: 'lead-sources-indiamart-tradeindia-webhook',
+    date: '2026-12-29',
+    roles: ['owner'],
+    tab: 'sources',
+    cta: 'Open Lead Sources',
+    title: 'Leads from IndiaMART, TradeIndia and your website, automatically',
+    summary: 'New Lead Sources page: connect your B2B portals and website once, and every new enquiry becomes a lead by itself.',
+    points: [
+      'IndiaMART: paste your CRM key, or use the instant Push link.',
+      'TradeIndia (beta): paste the API link from My Inquiry API.',
+      'Website forms, Google Ads lead forms, Pabbly, Zapier and other tools: send leads to your private lead link.',
+      'Each new lead gets a follow-up for today and goes to you, one team member, or staff taking turns.',
+      'A buyer already in your CRM gets a new remark instead of a duplicate lead.',
+      'Leads by source: see which portal brings the most leads and the most won deals.',
+    ],
+  },
+  {
     id: 'calculator-enter-next-box',
     date: '2026-12-20',
     roles: ['owner', 'staff'],

@@ -107,6 +107,14 @@ app.get('/api/v1/email/images/:id', require('./controllers/email.controller').ge
   app.get('/api/v1/social/media/:id', sm.getMedia);
   app.get('/api/v1/social/oauth/callback', (req, res, next) => Promise.resolve(sm.oauthCallback(req, res)).catch(next));
 }
+// Lead Sources: the company's private links where other tools (website forms, Pabbly, Zapier, IndiaMART Push...)
+// send new enquiries. Public (the link itself is the secret), with its own per-link limit inside the controller.
+{
+  const ls = require('./controllers/leadSources.controller');
+  app.post('/api/v1/lead-sources/in/:key', (req, res, next) => Promise.resolve(ls.receiveWebhook(req, res)).catch(next));
+  app.post('/api/v1/lead-sources/push/indiamart/:key', (req, res, next) => Promise.resolve(ls.receiveIndiaMartPush(req, res)).catch(next));
+  app.get(['/api/v1/lead-sources/in/:key', '/api/v1/lead-sources/push/indiamart/:key'], (req, res) => res.json({ success: true, message: 'This link accepts new leads by POST.' }));
+}
 // Quotation / Proforma PDF share link: the buyer opens it from WhatsApp or email without logging in
 app.get('/api/v1/documents/share/:token', (req, res, next) => Promise.resolve(require('./controllers/documents.controller').sharedPdf(req, res)).catch(next));
 

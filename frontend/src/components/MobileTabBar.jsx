@@ -16,7 +16,7 @@ import {
   Mail,
   ClipboardCheck,
   LifeBuoy,
-  Ship, MessageCircle, PhoneCall, Share2, FileText
+  Ship, MessageCircle, PhoneCall, Share2, FileText, Globe
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
@@ -44,6 +44,7 @@ export default function MobileTabBar({
   const primaryTabs = rawPrimaryTabs.filter((t) => t.visible !== false);
 
   const secondaryTabs = [
+    { id: 'sources', label: 'Lead Sources', icon: Globe, desc: 'IndiaMART, TradeIndia, website and other tools', visible: isOwner },
     { id: 'activity', label: 'Activity Logs', icon: LayoutGrid, desc: 'Audit trail of trade updates' },
     { id: 'outreach', label: 'Outreach Matrix', icon: Table, desc: 'Touchpoint conversions' },
     { id: 'calendar', label: isOwner ? 'Team Calendar' : 'My Calendar', icon: CalendarDays, desc: isOwner ? 'The whole team schedule in one calendar' : 'Your tasks, follow-ups and Google Calendar' },
@@ -58,7 +59,7 @@ export default function MobileTabBar({
     { id: 'support', label: 'Help & Support', icon: LifeBuoy, desc: 'Ask the AI assistant or raise a ticket' },
   ].filter((t) => t.visible !== false);
 
-  const isMoreActive = ['activity', 'outreach', 'calendar', 'mydays', 'email', 'whatsapp', 'aicalls', 'social', 'quotes', 'shipping'].includes(activeTab);
+  const isMoreActive = ['sources', 'activity', 'outreach', 'calendar', 'mydays', 'email', 'whatsapp', 'aicalls', 'social', 'quotes', 'shipping'].includes(activeTab);
 
   return (
     <>

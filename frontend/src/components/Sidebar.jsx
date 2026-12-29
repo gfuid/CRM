@@ -16,7 +16,7 @@ import {
   Mail,
   ClipboardCheck,
   LifeBuoy,
-  Ship, MessageCircle, PhoneCall, Share2, FileText, Megaphone, ChevronDown, FolderKanban, CalendarCheck
+  Ship, MessageCircle, PhoneCall, Share2, FileText, Megaphone, ChevronDown, FolderKanban, CalendarCheck, Globe
 } from 'lucide-react';
 import BrandLogo from './BrandLogo';
 import StorageMeter from './StorageMeter';
@@ -69,6 +69,7 @@ export default function Sidebar({ activeTab, setActiveTab, companyName, taskBadg
   const rawNavItems = [
     { id: 'analytics', label: isStaff ? 'My Analytics' : 'Analytics', icon: BarChart2, visible: canViewAnalytics },
     { id: 'leads', label: isStaff ? 'My Leads' : 'Leads', icon: Users, visible: canViewLeads },
+    { id: 'sources', label: 'Lead Sources', icon: Globe, visible: isOwner },
     { id: 'tasks', label: isStaff ? 'My Tasks' : 'Task Management', icon: ListTodo, badge: true, visible: canViewTasks },
     { id: 'activity', label: 'Activity', icon: LayoutGrid, visible: canViewActivity },
     { id: 'outreach', label: 'Outreach', icon: Table, visible: canViewOutreach },
@@ -92,6 +93,7 @@ export default function Sidebar({ activeTab, setActiveTab, companyName, taskBadg
   const NAV_LAYOUT = [
     'analytics',
     'leads',
+    'sources',
     'tasks',
     { group: 'daily', label: 'Follow-ups & Calendar', icon: CalendarCheck, children: ['followup', 'mydays', 'calendar'] },
     { group: 'team', label: isStaff ? 'My Activity & Review' : 'Team & Activity', icon: FolderKanban, children: ['activity', 'outreach', 'review'] },

@@ -44,6 +44,11 @@ const startServer = async () => {
     require('./src/controllers/social.controller').startSocialResults();
   }
 
+  // Fetches new enquiries from IndiaMART / TradeIndia for companies that connected them
+  if (process.env.LEAD_SOURCES_DISABLED !== 'true') {
+    require('./src/controllers/leadSources.controller').startLeadSourcesPoller();
+  }
+
   // Refreshes the Google / Outlook calendars people connected (every 15 minutes)
   if (process.env.CALENDAR_SYNC_DISABLED !== 'true') {
     require('./src/controllers/calendar.controller').startCalendarSync();

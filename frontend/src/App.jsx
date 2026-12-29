@@ -52,6 +52,7 @@ const AiCalling = lazyWithRetry(() => import('./pages/AiCalling'));
 const TeamReview = lazyWithRetry(() => import('./pages/TeamReview'));
 const Support = lazyWithRetry(() => import('./pages/Support'));
 const Shipping = lazyWithRetry(() => import('./pages/Shipping'));
+const LeadSources = lazyWithRetry(() => import('./pages/LeadSources'));
 
 const tabNames = {
   analytics: 'Analytics',
@@ -70,6 +71,7 @@ const tabNames = {
   review: 'Team Review',
   support: 'Help & Support',
   shipping: 'Shipping & Costing',
+  sources: 'Lead Sources',
 };
 
 function AppContent() {
@@ -135,6 +137,7 @@ function AppContent() {
         if (tab === 'aicalls') return false; // owner-only premium feature
         if (tab === 'social') return perms.social_media === true; // staff the owner gave access
         if (tab === 'quotes') return perms.quotations === true;
+        if (tab === 'sources') return false; // owner only
         return true;
       };
 
@@ -352,6 +355,8 @@ function AppContent() {
         return <Support />;
       case 'shipping':
         return <Shipping />;
+      case 'sources':
+        return isOwner ? <LeadSources /> : <Analytics />;
       default:
         return <Analytics />;
     }

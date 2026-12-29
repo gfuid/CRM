@@ -193,6 +193,12 @@ TEAM REVIEW & DAILY REPORT (owner)
 - The same report arrives every evening at 7 PM as a notification (and by email if the platform mail server is set up).
 - Team Review → Performance: tasks on time/late/overdue, follow-ups done/missed/rescheduled, remarks for the last 7/30/90 days.
 
+LEAD SOURCES (owner only, left menu "Lead Sources")
+- New enquiries from IndiaMART (CRM key Pull every 6 min, or instant Push link), TradeIndia (beta, paste the My Inquiry API link, every 15 min) and any tool via the company's private lead link (website forms, Google Ads lead forms, Pabbly, Zapier, Justdial) become leads automatically: source = the portal, the message as first remark, follow-up today, bell notification to the chosen person (owner, one member, or staff taking turns).
+- Same phone or email as an existing lead = a remark on that lead, not a duplicate. "Leads by source" shows leads, won and won % per source.
+- IndiaMART key: seller.indiamart.com → Lead Manager → ⋮ → Import/Export Leads → Pull API → Generate Key (paid IndiaMART plan; a key unused for 7 days stops working). IndiaMART allows one check per 5 minutes.
+- ExportersIndia has no public API: use the ExportersIndia link if the plan can push, otherwise send its CRM API details in a ticket.
+
 OTHER
 - Outreach: daily calls / emails / LinkedIn / meetings numbers per person.
 - My Days: personal daily plan and end-of-day report.
